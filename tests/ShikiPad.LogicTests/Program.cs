@@ -185,22 +185,13 @@ static class Program {
         holds.SetValue(hold, 0);
         mapper.GetField("_holds", BindingFlags.NonPublic | BindingFlags.Instance).SetValue(instance, holds);
 
-        Type mouseHoldType = RequiredType(mapper.Assembly, "MapperForm+MouseButtonHold");
-        object mouseHold = Activator.CreateInstance(mouseHoldType);
-        SetField(mouseHoldType, mouseHold, "Pending", true);
-        SetField(mouseHoldType, mouseHold, "PendingSinceMs", 100.0);
-        mapper.GetField("_leftMouseButton", BindingFlags.NonPublic | BindingFlags.Instance).SetValue(instance, mouseHold);
         MethodInfo register = mapper.GetMethod("RegisterModifierBinding", BindingFlags.NonPublic | BindingFlags.Instance);
         register.Invoke(instance, new[] { Enum.Parse(keyType, "RAlt"), (object)145.0 });
         hold = holds.GetValue(0);
         Equal(1 << 4, holdType.GetField("PendingModifierMask").GetValue(hold), "late Create modifier is captured by action pending at 45 ms");
-        mouseHold = mapper.GetField("_leftMouseButton", BindingFlags.NonPublic | BindingFlags.Instance).GetValue(instance);
-        Equal(1 << 4, mouseHoldType.GetField("PendingModifierMask").GetValue(mouseHold), "late Create modifier is captured by mouse-button pending");
         register.Invoke(instance, new[] { Enum.Parse(keyType, "RCtrl"), (object)145.01 });
         hold = holds.GetValue(0);
         Equal(1 << 4, holdType.GetField("PendingModifierMask").GetValue(hold), "modifier after 45 ms is not captured by action pending");
-        mouseHold = mapper.GetField("_leftMouseButton", BindingFlags.NonPublic | BindingFlags.Instance).GetValue(instance);
-        Equal(1 << 4, mouseHoldType.GetField("PendingModifierMask").GetValue(mouseHold), "modifier after 45 ms is not captured by mouse-button pending");
     }
 
     private static void VerifyCapsFnTranslation(Assembly assembly, Type mapper) {

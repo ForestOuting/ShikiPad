@@ -2155,8 +2155,8 @@ internal sealed class MapperForm : Form {
             }
         }
 
-        RegisterPendingMouseModifier(bit, now, ref _leftMouseButton);
-        RegisterPendingMouseModifier(bit, now, ref _rightMouseButton);
+        RegisterPendingMouseModifier(bit, now, _leftMouseButton);
+        RegisterPendingMouseModifier(bit, now, _rightMouseButton);
     }
 
     private void RegisterPendingActionModifier(int bit, double now, ref ButtonHold hold) {
@@ -2174,9 +2174,11 @@ internal sealed class MapperForm : Form {
         return mask;
     }
 
-    private void RegisterPendingMouseModifier(int bit, double now, ref MouseButtonHold hold) {
-        if (!hold.Pending || !IsWithinModifierBindingWindow(hold.PendingSinceMs, now, _config)) return;
-        hold.PendingModifierMask |= bit;
+    private void RegisterPendingMouseModifier(int bit, double now, MouseButtonHold hold) {
+        if (hold.Presses == null) return;
+        foreach (var press in hold.Presses) {
+            if (IsWithinModifierBindingWindow(press.DownMs, now, _config)) press.ModifierMask |= bit;
+        }
     }
 
     private void AcquireBoundModifiers(int mask, string source) {
@@ -2337,16 +2339,10 @@ internal sealed class MapperForm : Form {
 
     private void UpdateMouseButton(int button, string name, bool down, double now, ref MouseButtonHold hold) {
         if (down && !hold.PreviousPhysicalDown) {
-            hold.Pending = true;
-            hold.PendingReleased = false;
-            hold.PendingSinceMs = now;
-            hold.PendingModifierMask = CaptureCurrentBindingModifiers();
-        } else if (!down && hold.PreviousPhysicalDown) {
-            if (hold.Pending) {
-                hold.PendingReleased = true;
-            } else if (hold.OutputDown) {
-                ReleaseMouseButton(button, name, ref hold);
-            }
+            hold.Presses ??= new Queue<PendingMousePress>();
+            hold.Presses.Enqueue(new PendingMousePress(now, CaptureCurrentBindingModifiers()));
+        } else if (!down && hold.OutputDown) {
+            ReleaseMouseButton(button, name, ref hold);
         }
         hold.PreviousPhysicalDown = down;
     }
@@ -2357,24 +2353,21 @@ internal sealed class MapperForm : Form {
     }
 
     private void FlushPendingMouseButton(int button, string name, bool physicallyDown, double now, ref MouseButtonHold hold) {
-        if (!hold.Pending || now - hold.PendingSinceMs < Math.Max(0, _config.ModifierBindingWindowMs)) return;
-        bool released = hold.PendingReleased || !physicallyDown;
-        int modifierMask = hold.PendingModifierMask;
-        hold.Pending = false;
-        hold.PendingReleased = false;
-        hold.PendingSinceMs = 0.0;
-        hold.PendingModifierMask = 0;
+        if (hold.Presses == null) return;
+        while (hold.Presses.TryPeek(out var press) && now - press.DownMs >= _config.ModifierBindingWindowMs) {
+            hold.Presses.Dequeue();
+            AcquireBoundModifiers(press.ModifierMask, "StickClick");
+            _injector.CurrentSource = "StickClick";
+            _injector.CurrentReason = name;
+            _injector.MouseButton(button, true);
+            hold.OutputDown = true;
+            hold.StickyModifierMask = press.ModifierMask;
+            if (button == 1) _mouseFreezeUntilMs = now + _config.R3FreezeMs;
+            ReleaseClutchAfterAction(ClutchConsumer.MouseButton);
 
-        AcquireBoundModifiers(modifierMask, "StickClick");
-        _injector.CurrentSource = "StickClick";
-        _injector.CurrentReason = name;
-        _injector.MouseButton(button, true);
-        hold.OutputDown = true;
-        hold.StickyModifierMask = modifierMask;
-        if (button == 1) _mouseFreezeUntilMs = now + _config.R3FreezeMs;
-        ReleaseClutchAfterAction(ClutchConsumer.MouseButton);
-
-        if (released) ReleaseMouseButton(button, name, ref hold);
+            // A later press means this one was physically released, even during a drag.
+            if (hold.Presses.Count > 0 || !physicallyDown) ReleaseMouseButton(button, name, ref hold);
+        }
     }
 
     private void ReleaseMouseButton(int button, string name, ref MouseButtonHold hold) {
@@ -2466,25 +2459,26 @@ internal sealed class MapperForm : Form {
     }
 
     private void UpdateEmergency(ControllerState s, double now) {
+        if (!s.Connected) {
+            _prevMute = false;
+            _muteLongPressTriggered = false;
+            return;
+        }
         bool down = s.Mute;
         if (down && !_prevMute) {
             _muteDownMs = now;
             _muteLongPressTriggered = false;
-        } else if (down && _prevMute) {
-            if (!_muteLongPressTriggered && now - _muteDownMs >= Math.Max(1, _config.ClutchLongPressMs)) {
+        } else if (_prevMute && !_muteLongPressTriggered) {
+            if (now - _muteDownMs >= Math.Max(1, _config.ClutchLongPressMs)) {
                 _muteLongPressTriggered = true;
                 _enabled = !_enabled;
                 if (!_enabled) {
                     ReleaseRuntimeHolds();
                     _runtimeReleased = true;
                 }
-            }
-        } else if (!down && _prevMute) {
-            if (!_muteLongPressTriggered && _enabled) {
+            } else if (!down && _enabled) {
                 ToggleCapsFnLayer("Mute");
             }
-            _muteDownMs = 0.0;
-            _muteLongPressTriggered = false;
         }
         _prevMute = down;
     }
@@ -2547,7 +2541,6 @@ internal sealed class MapperForm : Form {
         _optionsKeyDown = false;
         _createPendingTap = false;
         _optionsPendingTap = false;
-        _muteDownMs = 0.0;
     }
 
     private void ReleaseHeldActionKeys() {
@@ -2759,12 +2752,19 @@ internal sealed class MapperForm : Form {
         public double NextRepeatMs;
     }
 
+    private sealed class PendingMousePress {
+        public readonly double DownMs;
+        public int ModifierMask;
+
+        public PendingMousePress(double downMs, int modifierMask) {
+            DownMs = downMs;
+            ModifierMask = modifierMask;
+        }
+    }
+
     private struct MouseButtonHold {
         public bool PreviousPhysicalDown;
-        public bool Pending;
-        public bool PendingReleased;
-        public double PendingSinceMs;
-        public int PendingModifierMask;
+        public Queue<PendingMousePress> Presses;
         public bool OutputDown;
         public int StickyModifierMask;
     }

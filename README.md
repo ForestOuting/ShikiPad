@@ -1,6 +1,6 @@
 # ShikiPad
 
-ShikiPad 是面向有线 PS5 DualSense 的 Windows 原生手柄键鼠映射工具。当前为 **5.5.1 本地固定键位 SendInput 版**，仅支持 DualSense USB；键盘和鼠标通过 Windows 自带的 `SendInput` 输出，无需安装 Interception。
+ShikiPad 是面向有线 PS5 DualSense 的 Windows 原生手柄键鼠映射工具。当前为 **5.5.2 经典固定键位 SendInput 版**，仅支持 DualSense USB；键盘和鼠标通过 Windows 自带的 `SendInput` 输出，无需安装 Interception。
 
 ## 日常使用
 
@@ -8,11 +8,11 @@ ShikiPad 是面向有线 PS5 DualSense 的 Windows 原生手柄键鼠映射工�
 |---|---|
 | 正常使用手柄键鼠映射 | 连接 DualSense USB，运行根目录的 **`ShikiPad.exe`**，允许管理员权限 |
 | 防止原始手柄产生重复输入 | 保留现有 HidHide 配置，白名单仍为 `C:\ShikiPad\ShikiPad.exe` |
-| 找回 Interception 原版 | GitHub 的 `main` 分支保留原版；SendInput 版位于 `codex/sendinput` |
+| 找回 Interception 原版 | GitHub 的 `main` 分支保留原版；固定键位 SendInput 版位于 `codex/local-classic-layout` |
 
-本地使用提交 8d2576a 的固定键位。按住 L1 时，方向键上、下、左、右分别输出 W、S、A、D。
+本版恢复提交 `8d2576a` 的经典固定键位。按住 L1 时，方向键上、下、左、右分别输出 W、S、A、D。
 
-本版保留了 5.5.1 的连按修复，解决了等待判定期间同一动作键快速再次按下时丢失点击的问题。5.5.1 将组合窗口改为 **35 ms**、动作前置窗口改为 **40 ms**、本体累计截点改为 **30 ms**，含义与例子见[键层解析与时序](#键层解析与时序)。手柄读取、手势、修饰绑定、连发、管理员运行要求和 HidHide 用法保留。HidHide 本身是独立驱动，因此本版表示“无需 Interception”，不表示移除了所有第三方驱动。
+版本变化见[发布说明](docs/RELEASE_NOTES.md)。本版保留了 5.5.1 的连按修复，解决了等待判定期间同一动作键快速再次按下时丢失点击的问题。5.5.1 将组合窗口改为 **35 ms**、动作前置窗口改为 **40 ms**、本体累计截点改为 **30 ms**，含义与例子见[键层解析与时序](#键层解析与时序)。手柄读取、手势、修饰绑定、连发、管理员运行要求和 HidHide 用法保留。HidHide 本身是独立驱动，因此本版表示“无需 Interception”，不表示移除了所有第三方驱动。
 
 **替换 EXE 不会自动卸载电脑上已有的 Interception。**本版不再包含它的运行库、安装器或安装/卸载入口。若需要卸载已安装的 Interception，先关闭 ShikiPad，从完整的旧版文件夹运行 `卸载驱动.cmd`，确认卸载成功后保存工作并重启 Windows。本次本地原版备份为 `ShikiPad-release-interception-7fb6d57.zip`，包含原版程序和驱动管理入口；该备份不提交到 GitHub。回退时从旧包恢复原版文件，按旧版说明安装 Interception 并重启。
 
@@ -78,7 +78,7 @@ ShikiPad 是面向有线 PS5 DualSense 的 Windows 原生手柄键鼠映射工�
 将下面这句话复制给支持本机终端和文件操作的 Agent：
 
 ```text
-按照随包 README 帮我安装本地 ShikiPad.zip 中的 5.5.1 本地固定键位 SendInput 版，保留 HidHide，不安装 Interception，也不要自动卸载系统已有驱动。
+按照随包 README 帮我安装本地 ShikiPad.zip 中的 5.5.2 经典固定键位 SendInput 版，保留 HidHide，不安装 Interception，也不要自动卸载系统已有驱动。
 ```
 
 启动时仍需确认 UAC 权限提示。安装本版程序不需要安装 Interception 或为它重启；若另行卸载旧驱动，请按旧版卸载入口的提示完成重启。
@@ -133,9 +133,9 @@ ShikiPad 是面向有线 PS5 DualSense 的 Windows 原生手柄键鼠映射工�
 | `BUILD_INFO.txt` | 发布版本、源码提交与工作树状态 |
 | `assets/readme/` | 旧版外观参考截图；当前键位请看程序页面及本文表格 |
 
-正式打包使用 `powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\publish_release.ps1`。脚本会要求 Git 工作树干净、记录源码提交、重新发布当前工作树、校验 5.5.1 文件版本、重建文件清单，并在根目录生成被 Git 忽略的 `ShikiPad.zip`；该 ZIP 可用于 GitHub Release 附件，不应加入 Git 提交。脚本默认拒绝没有有效 Authenticode 签名的主程序；当前未签名内部验证包使用 `-AllowUnsigned`，仅在需要打包未提交的本地改动时额外传入 `-AllowDirty`。`shikipad.default` 不属于程序输入，也不会进入新发布包。本版发布包不包含 Interception 文件或驱动管理入口，也不捆绑 HidHide。
+正式打包使用 `powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\publish_release.ps1`。脚本会要求 Git 工作树干净、记录源码提交、重新发布当前工作树、校验 5.5.2 文件版本、重建文件清单，并在根目录生成被 Git 忽略的 `ShikiPad.zip`；该 ZIP 可用于 GitHub Release 附件，不应加入 Git 提交。脚本默认拒绝没有有效 Authenticode 签名的主程序；当前未签名内部验证包使用 `-AllowUnsigned`，仅在需要打包未提交的本地改动时额外传入 `-AllowDirty`。`shikipad.default` 不属于程序输入，也不会进入新发布包。本版发布包不包含 Interception 文件或驱动管理入口，也不捆绑 HidHide。
 
-在本地固定键位分支中，使用 .NET 8 SDK 构建并运行测试。GitHub 上的 `codex/sendinput` 分支保存双布局版本。
+在 `codex/local-classic-layout` 分支中，使用 .NET 8 SDK 构建并运行测试。GitHub 上的 `codex/sendinput` 分支保存双布局版本。
 
 ```powershell
 Set-Location C:\ShikiPad

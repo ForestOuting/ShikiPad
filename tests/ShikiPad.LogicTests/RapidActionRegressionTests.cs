@@ -7,6 +7,8 @@ internal static class RapidActionRegressionTests {
     internal static void Run() {
         VerifyEveryPositionRetainsTwoReleasedPresses();
         VerifyThreePressesAndHeldSecondPress();
+        VerifyRapidStickClicks();
+        VerifyMutePressBoundary();
         VerifyIndependentLayerAndModifierWindows();
         VerifyCleanupDropsAllPendingPresses();
         VerifyBaseHoldAndRepeat();
@@ -158,6 +160,63 @@ internal static class RapidActionRegressionTests {
         held.Step(500, State(Layer.R1, ActionButton.Down));
         held.Step(510, State(Layer.R1));
         Check(!held.Events.Any(e => e.Time > 165) && held.Held.Count == 0, "character holds stay suppressed until release");
+    }
+
+    private static void VerifyRapidStickClicks() {
+        foreach (bool right in new[] { false, true }) {
+            var h = new Harness();
+            uint down = right ? 8u : 2u;
+            uint up = down << 1;
+            h.MouseStep(100, right, true);
+            h.MouseStep(106, right, false);
+            h.MouseStep(112, right, true);
+            h.MouseStep(118, right, false);
+            h.MouseStep(124, right, true);
+            h.Modifier(145, PhysicalKey.LCtrl);
+            h.MouseStep(145, right, true);
+            h.Modifier(145.01, PhysicalKey.RAlt);
+            h.MouseStep(157, right, true);
+            h.MouseStep(169, right, true);
+            h.MouseStep(200, right, false);
+            Check(h.MouseEvents.SequenceEqual(new[] {
+                (145.0, down), (145.0, up), (157.0, down), (157.0, up), (169.0, down), (200.0, up)
+            }), "three rapid stick clicks retain their deadlines and the last drag ends on release");
+            int ctrl = Identity(PhysicalKey.LCtrl), alt = Identity(PhysicalKey.RAlt);
+            Check(h.Events.Where(e => !e.Up && e.Key == ctrl).Select(e => e.Time).SequenceEqual(new[] { 145.0, 157.0, 169.0 }) &&
+                h.Events.Where(e => !e.Up && e.Key == alt).Select(e => e.Time).SequenceEqual(new[] { 157.0, 169.0 }) &&
+                h.Held.Count == 0, "each click binds modifiers within its own inclusive 45 ms window");
+
+            h.MouseStep(300, right, true);
+            h.MouseStep(308, right, false);
+            h.MouseStep(320, right, true);
+            h.Call("ReleaseRuntimeHolds");
+            h.MouseStep(400, right, false);
+            Check(h.MouseEvents.Count == 6, "cleanup drops queued stick clicks");
+        }
+    }
+
+    private static void VerifyMutePressBoundary() {
+        foreach (double duration in new[] { 249.99, 250, 310 }) {
+            var h = new Harness();
+            h.MuteStep(100, true);
+            h.MuteStep(349, true);
+            h.MuteStep(100 + duration, false);
+            Check((bool)h.Field("_enabled") == (duration < 250) &&
+                (bool)h.Field("_capsFnLayerActive") == (duration < 250),
+                "mute release across the 250 ms threshold distinguishes a short tap from a long press");
+        }
+        var held = new Harness();
+        held.MuteStep(100, true);
+        held.MuteStep(350, true);
+        held.MuteStep(400, false);
+        Check(!(bool)held.Field("_enabled") && !(bool)held.Field("_capsFnLayerActive"), "long mute press toggles only once");
+        held.MuteStep(500, true);
+        held.MuteStep(750, false);
+        Check((bool)held.Field("_enabled") && !(bool)held.Field("_capsFnLayerActive"), "a long press can re-enable mapping");
+        held.MuteStep(800, true);
+        held.MuteStep(830, false, connected: false);
+        held.MuteStep(1200, false);
+        Check((bool)held.Field("_enabled") && !(bool)held.Field("_capsFnLayerActive"), "disconnect cancels a pending mute press");
     }
 
     private static void VerifyIndependentLayerAndModifierWindows() {
@@ -372,17 +431,23 @@ internal static class RapidActionRegressionTests {
         private readonly object _mapper = RuntimeHelpers.GetUninitializedObject(MapperType);
         private readonly MappingEngine _mapping = new();
         internal readonly List<TimedEvent> Events = new();
+        internal readonly List<(double Time, uint Flags)> MouseEvents = new();
         internal readonly HashSet<int> Held = new();
         private double _now;
 
         internal Harness() {
             var injector = new InputInjector(input => {
+                if (input.type == 0) {
+                    MouseEvents.Add((_now, input.mi.dwFlags));
+                    return true;
+                }
                 var stroke = Decode(input);
                 Events.Add(new TimedEvent(_now, stroke.Key, stroke.Up));
                 if (stroke.Up) Held.Remove(stroke.Key); else Held.Add(stroke.Key);
                 return true;
             });
             Set("_config", new Config());
+            Set("_enabled", true);
             Set("_injector", injector);
             Set("_mapping", _mapping);
             Set("_holds", Array.CreateInstance(MapperType.GetNestedType("ButtonHold", BindingFlags.NonPublic), 8));
@@ -417,6 +482,16 @@ internal static class RapidActionRegressionTests {
             Call("UpdateActionButtons", state, now);
             Call("ClearInactiveLayerOverlapFlags", state);
         }
+
+        internal void MouseStep(double now, bool right, bool down) {
+            _now = now;
+            var state = new ControllerState { L3 = !right && down, R3 = right && down };
+            Call("UpdateMouseButtons", state, now);
+            Call("FlushPendingMouseButtons", state, now);
+        }
+
+        internal void MuteStep(double now, bool down, bool connected = true) =>
+            Call("UpdateEmergency", new ControllerState { Connected = connected, Mute = down }, now);
 
         internal void Modifier(double now, PhysicalKey key) => Call("RegisterModifierBinding", key, now);
         internal KeyStroke Stroke(Layer layer, ActionButton button) => _mapping.Lookup(layer, button);
