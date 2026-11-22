@@ -11,7 +11,13 @@ internal sealed class InputInjector {
 
     private static readonly object s_instancesLock = new object();
     private static readonly List<InputInjector> s_instances = new List<InputInjector>();
+#if INTERCEPTION
+    internal const string BackendName = "Interception";
+#else
+    internal const string BackendName = "Windows SendInput";
     private static readonly int s_inputSize = Marshal.SizeOf<INPUT>();
+    private readonly Func<bool> _permissionBlocked;
+#endif
 
     private readonly Dictionary<PhysicalKey, KeyDef> _keys = new Dictionary<PhysicalKey, KeyDef>();
     private readonly Dictionary<PhysicalKey, int> _modifierHoldCounts = new Dictionary<PhysicalKey, int>();
@@ -33,7 +39,13 @@ internal sealed class InputInjector {
 
     public InputInjector() : this(null) { }
 
-    internal InputInjector(Func<INPUT, bool> sendInput) {
+    internal InputInjector(Func<INPUT, bool> sendInput, Func<bool> permissionBlocked = null) {
+#if INTERCEPTION
+        if (sendInput == null && !InterceptionDriver.Initialize())
+            throw new InvalidOperationException("Interception 驱动不可用。请完整解压驱动版，运行“安装驱动.cmd”并重启 Windows。");
+#else
+        _permissionBlocked = sendInput == null ? IsNativePermissionBlocked : permissionBlocked;
+#endif
         _sendInput = sendInput ?? SendNativeInput;
         InitKeys();
         _shift = Resolve(0xA0, false);
@@ -55,7 +67,11 @@ internal sealed class InputInjector {
                 try {
                     injectors[i].Shutdown();
                 } catch (Exception second) {
-                    try { Console.Error.WriteLine("[warn] 输入释放连续失败：" + first.Message + "；重试：" + second.Message); } catch { }
+                    try {
+                        if (first is InputPermissionException && second is InputPermissionException blocked)
+                            blocked.ShowNoticeOnce();
+                        else Console.Error.WriteLine("[warn] 输入释放连续失败：" + first.Message + "；重试：" + second.Message);
+                    } catch { }
                 }
             }
         }
@@ -374,9 +390,15 @@ internal sealed class InputInjector {
                 throw new InvalidOperationException("ShikiPad 输入输出已关闭。");
             }
             string failedStrokeType = null;
+#if !INTERCEPTION
+            bool onlyPermissionFailures = true;
+#endif
             foreach (var input in inputs) {
                 bool sent = _sendInput(input) || _sendInput(input);
                 if (!sent) {
+#if !INTERCEPTION
+                    onlyPermissionFailures &= _permissionBlocked?.Invoke() == true;
+#endif
                     if (failedStrokeType == null) failedStrokeType = input.type == INPUT_KEYBOARD ? "keyboard" : "mouse";
                     continue;
                 }
@@ -386,7 +408,12 @@ internal sealed class InputInjector {
                     else _deliveredKeys[identity] = input.ki;
                 }
             }
-            if (failedStrokeType != null) ThrowSendFailure(actionType, failedStrokeType);
+            if (failedStrokeType != null) {
+#if !INTERCEPTION
+                if (onlyPermissionFailures) throw new InputPermissionException();
+#endif
+                throw new InvalidOperationException(BackendName + " 发送失败（" + failedStrokeType + "，来源 " + CurrentSource + "，动作 " + actionType + "，原因 " + CurrentReason + "）。");
+            }
         }
     }
 
@@ -395,14 +422,38 @@ internal sealed class InputInjector {
     }
 
     private static bool SendNativeInput(INPUT input) {
+#if INTERCEPTION
+        if (input.type == INPUT_KEYBOARD) {
+            var state = (input.ki.dwFlags & KEYEVENTF_KEYUP) != 0 ? InterceptionDriver.KeyState.Up : InterceptionDriver.KeyState.Down;
+            if ((input.ki.dwFlags & KEYEVENTF_EXTENDEDKEY) != 0) state |= InterceptionDriver.KeyState.E0;
+            return InterceptionDriver.SendKey(input.ki.wScan, state);
+        }
+        return input.mi.dwFlags switch {
+            MOUSEEVENTF_MOVE => InterceptionDriver.SendMouseDelta(input.mi.dx, input.mi.dy),
+            MOUSEEVENTF_WHEEL => InterceptionDriver.SendMouseWheel(input.mi.mouseData),
+            MOUSEEVENTF_LEFTDOWN => InterceptionDriver.SendMouse(InterceptionDriver.MouseState.LeftButtonDown),
+            MOUSEEVENTF_LEFTUP => InterceptionDriver.SendMouse(InterceptionDriver.MouseState.LeftButtonUp),
+            MOUSEEVENTF_RIGHTDOWN => InterceptionDriver.SendMouse(InterceptionDriver.MouseState.RightButtonDown),
+            MOUSEEVENTF_RIGHTUP => InterceptionDriver.SendMouse(InterceptionDriver.MouseState.RightButtonUp),
+            _ => false
+        };
+#else
         // Submit one event so the existing retry and held-state tracking remain exact.
         // Success means Windows accepted the event, not that the target app handled it.
         return SendInput(1, ref input, s_inputSize) == 1;
+#endif
     }
 
-    private void ThrowSendFailure(string actionType, string strokeType) {
-        throw new InvalidOperationException("Windows SendInput 发送失败（" + strokeType + "，来源 " + CurrentSource + "，动作 " + actionType + "，原因 " + CurrentReason + "）。请确认 ShikiPad 以管理员身份运行；受保护的系统界面可能拒绝模拟输入。");
+#if !INTERCEPTION
+    private static bool IsNativePermissionBlocked() {
+        if (Marshal.GetLastPInvokeError() == 5) return true; // ERROR_ACCESS_DENIED
+        // SendInput can return zero without an error on the UAC secure desktop.
+        const int UOI_IO = 6;
+        IntPtr desktop = GetThreadDesktop(GetCurrentThreadId());
+        return desktop != IntPtr.Zero && GetUserObjectInformationW(desktop, UOI_IO, out int receivesInput, sizeof(int), out _)
+            && receivesInput == 0;
     }
+#endif
 
     private const uint INPUT_MOUSE = 0;
     private const uint INPUT_KEYBOARD = 1;
@@ -419,8 +470,13 @@ internal sealed class InputInjector {
     private const uint MAPVK_VK_TO_VSC_EX = 4;
 
     [DllImport("user32.dll")] private static extern uint MapVirtualKey(uint uCode, uint uMapType);
+#if !INTERCEPTION
+    [DllImport("kernel32.dll")] private static extern uint GetCurrentThreadId();
+    [DllImport("user32.dll")] private static extern IntPtr GetThreadDesktop(uint threadId);
+    [DllImport("user32.dll", ExactSpelling = true)] private static extern bool GetUserObjectInformationW(IntPtr obj, int index, out int value, uint length, out uint needed);
     [DllImport("user32.dll", ExactSpelling = true, SetLastError = true)]
     private static extern uint SendInput(uint cInputs, [In] ref INPUT pInputs, int cbSize);
+#endif
 
     [StructLayout(LayoutKind.Sequential)]
     internal struct INPUT {

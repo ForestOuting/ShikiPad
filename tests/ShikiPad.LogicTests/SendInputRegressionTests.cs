@@ -7,11 +7,58 @@ internal static class SendInputRegressionTests {
         VerifyKeyboardEvents();
         VerifyMouseEventsAndCleanup();
 
+#if !INTERCEPTION
+        VerifyPermissionNotice();
         // Construction and empty shutdown must not load a third-party driver or send input.
         var nativeInjector = new InputInjector();
         nativeInjector.Shutdown();
         nativeInjector.Shutdown();
+#endif
     }
+
+#if !INTERCEPTION
+    private static void VerifyPermissionNotice() {
+        bool blocked = false;
+        bool fail = false;
+        var injector = new InputInjector(_ => !fail, () => blocked);
+        var mapper = (MapperForm)System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(typeof(MapperForm));
+        const BindingFlags flags = BindingFlags.NonPublic | BindingFlags.Instance;
+        typeof(MapperForm).GetField("_consolePageLock", flags).SetValue(mapper, new object());
+        typeof(MapperForm).GetField("_clock", flags).SetValue(mapper, System.Diagnostics.Stopwatch.StartNew());
+        typeof(MapperForm).GetField("_lastTickExceptionLogMs", flags).SetValue(mapper, -10000.0);
+        var log = typeof(MapperForm).GetMethod("LogTickException", flags);
+        void ExpectFailure(Action action) {
+            try { action(); }
+            catch (InvalidOperationException ex) {
+                log.Invoke(mapper, new object[] { ex });
+                return;
+            }
+            throw new Exception("Expected input failure.");
+        }
+        const string notice = "由于没有安装驱动，无法在权限窗口用手柄进行操作；如果有需要，可以更换带驱动的有权限版本";
+        var previous = Console.Out;
+        using var output = new StringWriter();
+        try {
+            Console.SetOut(output);
+            injector.KeyDown(PhysicalKey.A);
+            fail = blocked = true;
+            ExpectFailure(() => injector.MouseMove(1, 1));
+            ExpectFailure(() => injector.MouseButton(0, true));
+            ExpectFailure(injector.ReleaseAll);
+            fail = false;
+            injector.ReleaseAll();
+            Check(!injector.IsKeyHeld(PhysicalKey.A), "held keys can be released after returning to the desktop");
+            fail = true;
+            ExpectFailure(() => injector.KeyDown(PhysicalKey.B));
+            Check(output.ToString() == notice + Environment.NewLine, "all permission failures share one line per session");
+            blocked = false;
+            ExpectFailure(() => injector.MouseMove(1, 1));
+            Check(output.ToString().Contains("[warn]") && output.ToString().Contains("MouseMove"), "other failures keep diagnostics");
+        } finally {
+            Console.SetOut(previous);
+        }
+    }
+#endif
 
     private static void VerifyNativeLayoutAndImports() {
         Check(IntPtr.Size == 8, "the shipped Windows build and its tests run as x64");
@@ -39,11 +86,16 @@ internal static class SendInputRegressionTests {
             .SelectMany(type => type.GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.Instance))
             .Select(method => (Method: method, Import: method.GetCustomAttribute<DllImportAttribute>()))
             .Where(item => item.Import != null).ToArray();
+#if INTERCEPTION
+        Check(imports.Any(item => item.Import.Value == "interception.dll" && item.Import.EntryPoint == "interception_send"), "driver build uses Interception");
+        Check(!imports.Any(item => item.Import.EntryPoint == "SendInput"), "driver build does not route output via SendInput");
+#else
         Check(!imports.Any(item => item.Import.Value.Contains("interception", StringComparison.OrdinalIgnoreCase)), "the assembly has no Interception native dependency");
         var sendInput = imports.Single(item => string.Equals(item.Import.Value, "user32.dll", StringComparison.OrdinalIgnoreCase) && item.Import.EntryPoint == "SendInput");
         Check(sendInput.Method.ReturnType == typeof(uint), "SendInput preserves its native UINT return count");
         Check(sendInput.Method.GetParameters().Select(parameter => parameter.ParameterType)
             .SequenceEqual(new[] { typeof(uint), typeof(InputInjector.INPUT).MakeByRefType(), typeof(int) }), "SendInput receives one correctly sized INPUT by reference");
+#endif
     }
 
     private static void VerifyKeyboardEvents() {

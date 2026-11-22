@@ -260,7 +260,11 @@ static class Program {
         Equal(false, suspendModifier.Invoke(null, new[] { Enum.Parse(keyType, "RAlt"), (object)false, false, true, false }), "either Alt side can satisfy an exact Alt shortcut");
         Equal(true, suspendModifier.Invoke(null, new[] { Enum.Parse(keyType, "LWin"), (object)false, false, false, false }), "an unrelated held Win key is suspended around an exact shortcut");
 
+#if INTERCEPTION
+        NotNull(assembly.GetType("InterceptionDriver"), "the driver build contains the Interception backend");
+#else
         Equal(null, assembly.GetType("InterceptionDriver"), "the SendInput build has no Interception backend");
+#endif
         Equal(typeof(bool), RequiredMethod(injector, "SendNativeInput").ReturnType, "native injection reports success for each individual input event");
     }
 

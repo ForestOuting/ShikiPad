@@ -200,6 +200,12 @@ internal sealed class MapperForm : Form {
     }
 
     private void LogTickException(Exception ex) {
+        if (ex is InputPermissionException blocked) {
+            lock (_consolePageLock) {
+                try { blocked.ShowNoticeOnce(); } catch { }
+            }
+            return;
+        }
         double now = NowMs();
         if (now - _lastTickExceptionLogMs < 1000.0) return;
         _lastTickExceptionLogMs = now;

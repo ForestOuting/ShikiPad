@@ -602,7 +602,7 @@ internal static class Program {
 
             Console.WriteLine("Does this exact process read DualSense through Direct HID? YES");
             Console.WriteLine("Is any helper process used? NO");
-            Console.WriteLine("Keyboard/mouse output: Windows SendInput (no Interception dependency)");
+            Console.WriteLine("Keyboard/mouse output: " + InputInjector.BackendName);
             Console.WriteLine("\nAdd THIS EXACT path to HidHide Applications:");
             Console.WriteLine(Process.GetCurrentProcess().MainModule.FileName);
             return 0;
@@ -677,6 +677,9 @@ internal static class Program {
     private static void ReleaseAllRuntimeInput() {
         if (Interlocked.Exchange(ref _shutdownReleaseStarted, 1) != 0) return;
         InputInjector.ReleaseAllRegistered();
+#if INTERCEPTION
+        InterceptionDriver.Cleanup();
+#endif
     }
 
     private static bool HasArg(string[] args, string value) {
