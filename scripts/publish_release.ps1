@@ -97,7 +97,7 @@ foreach ($packageFile in $packageFiles) {
 }
 Copy-Item -LiteralPath $publishedExe -Destination (Join-Path $packageDir 'ShikiPad.exe') -Force
 @(
-    'Version: 5.5.1-dual-layout-sendinput',
+    'Version: 5.5.1-classic-layout-sendinput',
     "GitCommit: $gitCommit",
     "WorkingTreeDirty: $isDirty"
 ) | Set-Content -LiteralPath (Join-Path $packageDir 'BUILD_INFO.txt') -Encoding ascii
@@ -150,6 +150,6 @@ foreach ($path in @($publishDir, $packageDir)) {
 if ((Test-Path -LiteralPath $releaseDir) -and @(Get-ChildItem -LiteralPath $releaseDir -Force).Count -eq 0) {
     Remove-Item -LiteralPath $releaseDir -Force
 }
-Write-Host "ShikiPad 5.5.1 dual-layout SendInput package created: $zipPath"
+Write-Host "ShikiPad 5.5.1 classic-layout SendInput package created: $zipPath"
 Write-Host "ZIP SHA256: $zipHash"
 Write-Host "Upload this ZIP as a GitHub Release asset; do not commit it to the repository."

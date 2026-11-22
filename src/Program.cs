@@ -53,7 +53,7 @@ internal static class Program {
         return pattern.Replace('#', '\u2588');
     }
 
-    public static void PrintDetailedManual(Config config, TextInputLanguage language = TextInputLanguage.Chinese) {
+    public static void PrintDetailedManual(Config config) {
         try { Console.Clear(); } catch { }
         EnableAnsi();
         int width = GetConsoleWidth();
@@ -61,7 +61,6 @@ internal static class Program {
 
         Console.WriteLine();
         WriteEmbossedCenteredText(width, panelWidth, "映 射 说 明", SeasonGlowStops(), true);
-        WriteEmbossedCenteredText(width, panelWidth, "当前键位：" + TypingLayouts.Name(language), SeasonGlowStops(), false);
         Console.WriteLine();
         
         int blockWidth = 76;
@@ -69,15 +68,15 @@ internal static class Program {
         string pad = new string(' ', indent);
 
         MappingEngine mapping = new MappingEngine();
-        WriteManualSingleLayer(width, panelWidth, pad, blockWidth, "基础层", ManualKeys(mapping, Layer.Base, language));
+        WriteManualSingleLayer(width, panelWidth, pad, blockWidth, "基础层", ManualKeys(mapping, Layer.Base));
         WriteManualLayerPair(width, panelWidth, pad, blockWidth,
-            "R1/RB", ManualKeys(mapping, Layer.R1, language), "L1/LB", ManualKeys(mapping, Layer.L1, language));
+            "R1/RB", ManualKeys(mapping, Layer.R1), "L1/LB", ManualKeys(mapping, Layer.L1));
         WriteManualLayerPair(width, panelWidth, pad, blockWidth,
-            "R2/RT", ManualKeys(mapping, Layer.R2, language), "L2/LT", ManualKeys(mapping, Layer.L2, language));
+            "R2/RT", ManualKeys(mapping, Layer.R2), "L2/LT", ManualKeys(mapping, Layer.L2));
         WriteManualLayerPair(width, panelWidth, pad, blockWidth,
-            "R1+L1", ManualKeys(mapping, Layer.R1L1, language), "R2+L2", ManualKeys(mapping, Layer.R2L2, language));
+            "R1+L1", ManualKeys(mapping, Layer.R1L1), "R2+L2", ManualKeys(mapping, Layer.R2L2));
         WriteManualLayerPair(width, panelWidth, pad, blockWidth,
-            "R1+L2", ManualKeys(mapping, Layer.R1L2, language), "L1+R2", ManualKeys(mapping, Layer.L1R2, language));
+            "R1+L2", ManualKeys(mapping, Layer.R1L2), "L1+R2", ManualKeys(mapping, Layer.L1R2));
         WriteManualGradientLine(width, panelWidth, pad + "Shift       ;→:  '→\"  `→~  \\→|", blockWidth);
         Console.WriteLine();
         WriteManualGradientLine(width, panelWidth, pad + "右摇杆      鼠标移动; L3 左键; R3 右键", blockWidth);
@@ -90,14 +89,13 @@ internal static class Program {
         WriteManualGradientLine(width, panelWidth, pad + "Caps/Fn     1..0/-/= -> F1..F12; 字母 -> 大写", blockWidth);
         
         Console.WriteLine();
-        WriteEmbossedCenteredText(width, panelWidth, "Enter 主界面   |   Tab 切换中英文键位   |   Esc 关闭软件", SeasonGlowStops(), false);
-        WriteEmbossedCenteredText(width, panelWidth, "键位模式不改变系统输入法；请按需要切换系统输入法。", SeasonGlowStops(), false);
+        WriteEmbossedCenteredText(width, panelWidth, "Enter 主界面   |   Esc 关闭软件", SeasonGlowStops(), false);
         Console.WriteLine("\x1b[0m");
     }
 
-    private static string[] ManualKeys(MappingEngine mapping, Layer layer, TextInputLanguage language) {
+    private static string[] ManualKeys(MappingEngine mapping, Layer layer) {
         string[] labels = new string[8];
-        for (int i = 0; i < labels.Length; i++) labels[i] = MappingEngine.KeyLabel(mapping.Lookup(layer, (ActionButton)i, language));
+        for (int i = 0; i < labels.Length; i++) labels[i] = MappingEngine.KeyLabel(mapping.Lookup(layer, (ActionButton)i));
         return labels;
     }
 
@@ -158,15 +156,15 @@ internal static class Program {
         }
     }
 
-    public static void PrintConnectedWelcome(Config config, string deviceName, TextInputLanguage language = TextInputLanguage.Chinese) {
-        PrintHomeSurface(config, deviceName, true, false, language);
+    public static void PrintConnectedWelcome(Config config, string deviceName) {
+        PrintHomeSurface(config, deviceName, true, false);
     }
 
-    public static void PrintRunningHome(Config config, string deviceName, bool connected, TextInputLanguage language = TextInputLanguage.Chinese) {
-        PrintHomeSurface(config, deviceName, connected, false, language);
+    public static void PrintRunningHome(Config config, string deviceName, bool connected) {
+        PrintHomeSurface(config, deviceName, connected, false);
     }
 
-    private static void PrintHomeSurface(Config config, string deviceName, bool connected, bool pageBreak, TextInputLanguage language) {
+    private static void PrintHomeSurface(Config config, string deviceName, bool connected, bool pageBreak) {
         EnableAnsi();
         if (pageBreak) {
             WritePageBreak();
@@ -180,9 +178,8 @@ internal static class Program {
         WriteNeonRule(width, panelWidth, "ShikiPad");
         WriteExtrudedLogo(width, BuildShikiPadBlockLogo(), SeasonFlowStops());
         WriteEmbossedCenteredText(width, panelWidth, "手 柄 键 鼠 映 射", SeasonGlowStops(), true);
-        WriteEmbossedCenteredText(width, panelWidth, "当前键位：" + TypingLayouts.Name(language), SeasonGlowStops(), false);
         Console.WriteLine();
-        WriteEmbossedCenteredText(width, panelWidth, "Enter 映射说明   |   Tab 切换中英文键位   |   Esc 关闭软件", SeasonGlowStops(), false);
+        WriteEmbossedCenteredText(width, panelWidth, "Enter 映射说明   |   Esc 关闭软件", SeasonGlowStops(), false);
         Console.WriteLine("\x1b[0m");
     }
 

@@ -3,8 +3,6 @@ using System.Globalization;
 
 internal sealed class MappingEngine {
     private readonly KeyStroke[][] _tables;
-    private readonly KeyStroke[][] _chineseTables;
-    private readonly KeyStroke[][] _englishTables;
 
     public MappingEngine() {
         _tables = new KeyStroke[(int)Layer.Reserved][];
@@ -44,8 +42,6 @@ internal sealed class MappingEngine {
             KeyStroke.Of(PhysicalKey.Grave),
             KeyStroke.Of(PhysicalKey.Backslash)
         };
-        _chineseTables = TypingLayouts.CreateTables(TextInputLanguage.Chinese, _tables);
-        _englishTables = TypingLayouts.CreateTables(TextInputLanguage.English, _tables);
     }
 
     public Layer Resolve(bool l1, bool r1, bool l2, bool r2, double l1Ms, double r1Ms, double l2Ms, double r2Ms, double comboLayerWindowMs) {
@@ -98,23 +94,11 @@ internal sealed class MappingEngine {
     }
 
     public KeyStroke Lookup(Layer layer, ActionButton action) {
-        return LookupTable(_tables, layer, action);
-    }
-
-    public KeyStroke Lookup(Layer layer, ActionButton action, TextInputLanguage language) {
-        switch (language) {
-            case TextInputLanguage.Chinese: return LookupTable(_chineseTables, layer, action);
-            case TextInputLanguage.English: return LookupTable(_englishTables, layer, action);
-            default: return KeyStroke.None;
-        }
-    }
-
-    private static KeyStroke LookupTable(KeyStroke[][] tables, Layer layer, ActionButton action) {
         if (layer == Layer.Reserved) return KeyStroke.None;
         int li = (int)layer;
         int ai = (int)action;
-        if (li < 0 || li >= tables.Length || ai < 0 || ai >= 8) return KeyStroke.None;
-        return tables[li][ai];
+        if (li < 0 || li >= _tables.Length || ai < 0 || ai >= 8) return KeyStroke.None;
+        return _tables[li][ai];
     }
 
     private static KeyStroke[] Row(params PhysicalKey[] keys) {

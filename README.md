@@ -1,6 +1,6 @@
 # ShikiPad
 
-ShikiPad 是面向有线 PS5 DualSense 的 Windows 原生手柄键鼠映射工具。当前为 **5.5.1 中英文双布局 SendInput 版**，仅支持 DualSense USB；键盘和鼠标通过 Windows 自带的 `SendInput` 输出，无需安装 Interception。
+ShikiPad 是面向有线 PS5 DualSense 的 Windows 原生手柄键鼠映射工具。当前为 **5.5.1 本地固定键位 SendInput 版**，仅支持 DualSense USB；键盘和鼠标通过 Windows 自带的 `SendInput` 输出，无需安装 Interception。
 
 ## 日常使用
 
@@ -10,13 +10,13 @@ ShikiPad 是面向有线 PS5 DualSense 的 Windows 原生手柄键鼠映射工�
 | 防止原始手柄产生重复输入 | 保留现有 HidHide 配置，白名单仍为 `C:\ShikiPad\ShikiPad.exe` |
 | 找回 Interception 原版 | GitHub 的 `main` 分支保留原版；SendInput 版位于 `codex/sendinput` |
 
-默认使用中文全拼布局。在程序的主页或映射说明页按 **Tab** 切换中英文布局，Enter 仍切换页面，Esc 仍退出。数字、符号和 Base 操作在两种布局中均使用你原来设计的位置。布局切换只影响随后按下的动作，不会改写已经等待输出或保持中的动作，也不会切换 Windows 输入法；重新启动默认回到中文。
+本地使用提交 8d2576a 的固定键位。按住 L1 时，方向键上、下、左、右分别输出 W、S、A、D。
 
-本版增加独立语言布局，并修复等待判定期间同一动作键快速再次按下时丢失点击的问题。5.5.1 将组合窗口改为 **35 ms**、动作前置窗口改为 **40 ms**、本体累计截点改为 **30 ms**，含义与例子见[键层解析与时序](#键层解析与时序)。手柄读取、手势、修饰绑定、连发、管理员运行要求和 HidHide 用法保留。HidHide 本身是独立驱动，因此本版表示“无需 Interception”，不表示移除了所有第三方驱动。
+本版保留了 5.5.1 的连按修复，解决了等待判定期间同一动作键快速再次按下时丢失点击的问题。5.5.1 将组合窗口改为 **35 ms**、动作前置窗口改为 **40 ms**、本体累计截点改为 **30 ms**，含义与例子见[键层解析与时序](#键层解析与时序)。手柄读取、手势、修饰绑定、连发、管理员运行要求和 HidHide 用法保留。HidHide 本身是独立驱动，因此本版表示“无需 Interception”，不表示移除了所有第三方驱动。
 
 **替换 EXE 不会自动卸载电脑上已有的 Interception。**本版不再包含它的运行库、安装器或安装/卸载入口。若需要卸载已安装的 Interception，先关闭 ShikiPad，从完整的旧版文件夹运行 `卸载驱动.cmd`，确认卸载成功后保存工作并重启 Windows。本次本地原版备份为 `ShikiPad-release-interception-7fb6d57.zip`，包含原版程序和驱动管理入口；该备份不提交到 GitHub。回退时从旧包恢复原版文件，按旧版说明安装 Interception 并重启。
 
-当前 SendInput 包是未签名的内部验证版本。新布局与时序调整后的手感、输入接收效果仍需在实际手柄和常用软件中验证。
+当前 SendInput 包是未签名的内部验证版本。按键手感和输入接收效果仍需在实际手柄和常用软件中验证。
 
 ## AI 编程（vibe coding）常用操作
 
@@ -35,14 +35,14 @@ ShikiPad 是面向有线 PS5 DualSense 的 Windows 原生手柄键鼠映射工�
 
 ## 页面与键位图
 
-保留原有主界面和映射说明页的排版。按 `Enter` 查看当前语言的实时键位图，按 `Tab` 切换布局，按 `Esc` 退出。映射说明页展示基础层、肩键与扳机键层，以及摇杆、触控板和静音键的作用；键位图直接读取实际输出表。
+保留原有主界面和映射说明页的排版。按 `Enter` 查看当前键位图，按 `Esc` 退出。映射说明页展示基础层、肩键与扳机键层，以及摇杆、触控板和静音键的作用；键位图直接读取实际输出表。
 
-当前两套完整布局见[打字键层](#打字键层)，设计方法及语料验证见[布局说明](docs/KEYBOARD_LAYOUTS.md)。`assets/readme/` 中旧版截图仅作历史外观参考，不代表 5.5.1 键位。
+完整键位见[打字键层](#打字键层)。
 
 ## 修改入口
 
 - 默认参数集中在 `src/Config.cs`。当前程序直接 `new Config()`，没有读取 JSON 配置文件；修改参数后需要重新构建和发布。
-- 中英文字母表及共用数字符号位于 `src/TypingLayouts.cs`；键层选择和旧版基线表位于 `src/MappingEngine.cs`。界面键位图直接读取运行时表。
+- 键位表和键层选择位于 `src/MappingEngine.cs`。界面键位图直接读取运行时表。
 - 触控板手势识别、区域归属、连发、按压互斥和快捷键输出位于 `src/MapperForm.cs`。
 - 鼠标和滚轮积分分别位于 `src/RightStickMouseIntegrator.cs`、`src/LeftStickScrollIntegrator.cs`。
 - `Enabled = true` 是启动时默认启用状态；SendInput 键盘输出固定使用扫描码，不提供虚拟键码切换。
@@ -78,7 +78,7 @@ ShikiPad 是面向有线 PS5 DualSense 的 Windows 原生手柄键鼠映射工�
 将下面这句话复制给支持本机终端和文件操作的 Agent：
 
 ```text
-按照随包 README 帮我安装本地 ShikiPad.zip 中的 5.5.1 中英文双布局 SendInput 版，保留 HidHide，不安装 Interception，也不要自动卸载系统已有驱动。
+按照随包 README 帮我安装本地 ShikiPad.zip 中的 5.5.1 本地固定键位 SendInput 版，保留 HidHide，不安装 Interception，也不要自动卸载系统已有驱动。
 ```
 
 启动时仍需确认 UAC 权限提示。安装本版程序不需要安装 Interception 或为它重启；若另行卸载旧驱动，请按旧版卸载入口的提示完成重启。
@@ -125,9 +125,9 @@ ShikiPad 是面向有线 PS5 DualSense 的 Windows 原生手柄键鼠映射工�
 | `ShikiPad.exe` | 单文件主程序 |
 | `README.md` | 中文说明文档 |
 | `docs/RELEASE_NOTES.md` | 版本记录 |
-| `docs/KEYBOARD_LAYOUTS.md` | 两套布局的设计与验证结果 |
-| `docs/COMMON_SEQUENCES.md` | 高频组合、路径及切层次数对比 |
-| `docs/LAYOUT_EVALUATION.json` | 键位、指标和约束的机器可读记录 |
+| `docs/KEYBOARD_LAYOUTS.md` | GitHub 双布局版的设计与验证记录 |
+| `docs/COMMON_SEQUENCES.md` | 双布局版的高频组合与路径对比 |
+| `docs/LAYOUT_EVALUATION.json` | 双布局版的键位和指标记录 |
 | `docs/THIRD_PARTY_NOTICES.md` | 系统依赖与第三方组件说明 |
 | `SHA256SUMS.txt` | 发布包内文件的 SHA-256 校验值 |
 | `BUILD_INFO.txt` | 发布版本、源码提交与工作树状态 |
@@ -135,11 +135,10 @@ ShikiPad 是面向有线 PS5 DualSense 的 Windows 原生手柄键鼠映射工�
 
 正式打包使用 `powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\publish_release.ps1`。脚本会要求 Git 工作树干净、记录源码提交、重新发布当前工作树、校验 5.5.1 文件版本、重建文件清单，并在根目录生成被 Git 忽略的 `ShikiPad.zip`；该 ZIP 可用于 GitHub Release 附件，不应加入 Git 提交。脚本默认拒绝没有有效 Authenticode 签名的主程序；当前未签名内部验证包使用 `-AllowUnsigned`，仅在需要打包未提交的本地改动时额外传入 `-AllowDirty`。`shikipad.default` 不属于程序输入，也不会进入新发布包。本版发布包不包含 Interception 文件或驱动管理入口，也不捆绑 HidHide。
 
-从源码构建时，使用 .NET 8 SDK；`codex/sendinput` 为当前 5.5.1 中英文双布局 SendInput 分支，`main` 保存 Interception 原版。本次更新内容见[版本说明](docs/RELEASE_NOTES.md)。例如，在尚未创建的目标目录中克隆：
+在本地固定键位分支中，使用 .NET 8 SDK 构建并运行测试。GitHub 上的 `codex/sendinput` 分支保存双布局版本。
 
 ```powershell
-git clone --branch codex/sendinput https://github.com/ForestOuting/ShikiPad.git C:\ShikiPad-SendInput
-Set-Location C:\ShikiPad-SendInput
+Set-Location C:\ShikiPad
 dotnet build -c Release
 dotnet run --project tests/ShikiPad.LogicTests -c Release
 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\publish_release.ps1 -AllowUnsigned
@@ -167,10 +166,10 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\publish_release.ps
 
 ## 控制台页面
 
-| 页面 | Enter | Tab | Esc |
-|---|---|---|---|
-| 主界面 | 打开映射说明 | 切换中英文键位 | 退出 ShikiPad |
-| 映射说明 | 返回主界面 | 切换中英文键位 | 退出 ShikiPad |
+| 页面 | Enter | Esc |
+|---|---|---|
+| 主界面 | 打开映射说明 | 退出 ShikiPad |
+| 映射说明 | 返回主界面 | 退出 ShikiPad |
 
 关闭控制台窗口也会退出，并释放程序保持中的键盘和鼠标输入。
 
@@ -424,35 +423,15 @@ Base 表示方向键和四个图案键这八个位置对应的 `↑ → Tab Esc 
 
 ## 打字键层
 
-默认中文全拼；程序页面按 `Tab` 切换英文，重新启动回到中文。下表列顺序为 `↑ → □ △ ← ↓ × ○`。全拼中的 ü 使用 `v`。不强制左右手交替；相邻方向同手衔接允许，重点减少切层、同侧食指肩键/扳机移位及切层同时十字反向。
-
-### 中文全拼
-
-| 键层 | ↑ | → | □ | △ | ← | ↓ | × | ○ |
-|---|---|---|---|---|---|---|---|---|
-| L1 | e | x | i | l | d | a | n | g |
-| R1 | j | y | s | c | h | o | u | z |
-| L2 | v | b | w | 1 | k | q | 3 | 2 |
-| R2 | 0 | t | m | p | - | = | r | f |
-
-`dan` 在 L1 内依次按 `←、↓、×`；`ing` 在 L1 内依次按 `□、×、○`，右拇指相邻移动。高频 `ng、an、ia、en、xi、in、de` 均在 L1，`sh、zh、ch、hu、ou、uo` 均在 R1；`ang、ian、eng、xian、liang` 也在 L1 内完成。`ji/jian` 改为需要切层，这是扩大高频衔接保护的取舍。
-
-### 英文
-
-| 键层 | ↑ | → | □ | △ | ← | ↓ | × | ○ |
-|---|---|---|---|---|---|---|---|---|
-| L1 | m | f | d | u | c | l | y | o |
-| R1 | r | s | a | i | n | t | e | h |
-| L2 | v | p | k | 1 | g | w | 3 | 2 |
-| R2 | 0 | b | z | j | - | = | x | q |
-
-`the` 在 R1 内依次为 `↓、○、×`，`you` 在 L1 内依次为 `×、○、△`。本版固定原数字标点位置，让每种语言全部 26 个字母参与搜索。字母频率与常用片段是主要目标，整词和技术词没有额外优待权重；保护中文 209 种、英文 100 种衔接免于“切层＋立即十字反向”。语料范围、保护衔接与取舍见[布局说明](docs/KEYBOARD_LAYOUTS.md)，高频组合路径见[常用组合](docs/COMMON_SEQUENCES.md)。
-
-### 两种语言共用
+下表列顺序为 `↑ → □ △ ← ↓ × ○`。
 
 | 键层 | ↑ | → | □ | △ | ← | ↓ | × | ○ |
 |---|---|---|---|---|---|---|---|---|
 | Base | ↑ | → | Tab | Esc | ← | ↓ | Space | Enter |
+| R1 | o | p | j | i | n | m | k | l |
+| L1 | w | d | q | e | a | s | z | x |
+| R2 | 0 | g | y | u | - | = | b | h |
+| L2 | r | f | t | 1 | c | v | 3 | 2 |
 | R1 + L1 | 4 | , | . | 7 | 5 | 6 | 9 | 8 |
 | L2 + R2 | + | / | & | * | _ | ^ | $ | % |
 | L1 + R2 | [ | ] | ! | ? | { | } | @ | # |
@@ -497,7 +476,7 @@ Base 方向键以及独立触控板模块的 `Delete` / `Backspace` 复用同一
 
 R1＋R2 和 L1＋L2 不是合法组合，保持这两个键不会因时间经过而自动形成组合。若第三个层键参与，最新层释放后，较早但仍按住的两个合法组件可以重新显现为组合；判断仍使用它们原始的按下时间差。组合组件被消费后的单层过滤也继续保留。
 
-每次动作键的真实按下都拥有独立的归属、修饰和布局快照。前一次仍等待输出时再次松开并按下，会按同位置的物理先后顺序保留两次点击；后一次不会借用前一次的窗口提前输出。所有参数会在启动时验证，非法死区、间隔或曲线类型会直接给出启动错误，不再带着无效值运行。
+每次动作键的真实按下都拥有独立的键层归属和修饰键记录。前一次仍等待输出时再次松开并按下，会按同位置的物理先后顺序保留两次点击；后一次不会借用前一次的窗口提前输出。所有参数会在启动时验证，非法死区、间隔或曲线类型会直接给出启动错误，不再带着无效值运行。
 
 ## 故障排查
 

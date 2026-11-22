@@ -8,7 +8,6 @@ internal static class RapidActionRegressionTests {
         VerifyEveryPositionRetainsTwoReleasedPresses();
         VerifyThreePressesAndHeldSecondPress();
         VerifyIndependentLayerAndModifierWindows();
-        VerifyLanguageSnapshots();
         VerifyCleanupDropsAllPendingPresses();
         VerifyBaseHoldAndRepeat();
         VerifyLayerTimingRules();
@@ -23,29 +22,29 @@ internal static class RapidActionRegressionTests {
         string fixture = Path.Combine(AppContext.BaseDirectory, "TypingSequenceCases.json");
         using var cases = System.Text.Json.JsonDocument.Parse(File.ReadAllText(fixture));
         int sequences = 0, letters = 0;
-        foreach (TextInputLanguage language in Enum.GetValues<TextInputLanguage>()) {
-            var positions = new Dictionary<char, (Layer layer, ActionButton button)>();
-            var mapping = new MappingEngine();
-            for (Layer layer = Layer.L1; layer <= Layer.R2; layer++) {
-                foreach (ActionButton button in Enum.GetValues<ActionButton>()) {
-                    KeyStroke stroke = mapping.Lookup(layer, button, language);
-                    if (stroke.Key >= PhysicalKey.A && stroke.Key <= PhysicalKey.Z)
-                        positions[(char)('a' + (int)stroke.Key - (int)PhysicalKey.A)] = (layer, button);
-                }
+        var positions = new Dictionary<char, (Layer layer, ActionButton button)>();
+        var mapping = new MappingEngine();
+        for (Layer layer = Layer.L1; layer <= Layer.R2; layer++) {
+            foreach (ActionButton button in Enum.GetValues<ActionButton>()) {
+                KeyStroke stroke = mapping.Lookup(layer, button);
+                if (stroke.Key >= PhysicalKey.A && stroke.Key <= PhysicalKey.Z)
+                    positions[(char)('a' + (int)stroke.Key - (int)PhysicalKey.A)] = (layer, button);
             }
-            Check(positions.Count == 26, "continuous typing locates every letter");
-            for (char a = 'a'; a <= 'z'; a++) for (char b = 'a'; b <= 'z'; b++) {
-                string pair = new(new[] { a, b });
-                CheckSequence(pair, language, positions, false);
-                CheckSequence(pair, language, positions, true);
-                sequences += 2;
-                letters += 4;
-            }
-            var group = cases.RootElement.GetProperty(language == TextInputLanguage.Chinese ? "zh" : "en");
+        }
+        Check(positions.Count == 26, "continuous typing locates every letter");
+        for (char a = 'a'; a <= 'z'; a++) for (char b = 'a'; b <= 'z'; b++) {
+            string pair = new(new[] { a, b });
+            CheckSequence(pair, positions, false);
+            CheckSequence(pair, positions, true);
+            sequences += 2;
+            letters += 4;
+        }
+        foreach (string corpus in new[] { "zh", "en" }) {
+            var group = cases.RootElement.GetProperty(corpus);
             foreach (string kind in new[] { "trigrams", "syllables", "examples", "technical" }) {
                 foreach (var value in group.GetProperty(kind).EnumerateArray()) {
                     string text = value.GetString();
-                    CheckSequence(text, language, positions, true);
+                    CheckSequence(text, positions, true);
                     sequences++;
                     letters += text.Length;
                 }
@@ -54,9 +53,9 @@ internal static class RapidActionRegressionTests {
         Console.WriteLine($"Continuous typing: {sequences} sequences / {letters} letters passed through the actual mapper with fake output.");
     }
 
-    private static void CheckSequence(string text, TextInputLanguage language,
+    private static void CheckSequence(string text,
         Dictionary<char, (Layer layer, ActionButton button)> positions, bool overlap) {
-        var h = new Harness(language);
+        var h = new Harness();
         var events = new List<(double time, Action<ControllerState> change)>();
         var expected = new List<TimedEvent>();
         double down = 100;
@@ -98,7 +97,7 @@ internal static class RapidActionRegressionTests {
         }
         h.Step(down + 100, state);
         Check(h.Events.SequenceEqual(expected) && h.Held.Count == 0,
-            $"continuous sequence {language}/{text}, overlap={overlap}: every letter in order, once, at its own 45 ms deadline");
+            $"continuous sequence {text}, overlap={overlap}: every letter in order, once, at its own 45 ms deadline");
 
         static void SetLayer(ControllerState s, Layer layer) {
             ControllerState next = State(layer);
@@ -107,27 +106,25 @@ internal static class RapidActionRegressionTests {
     }
 
     private static void VerifyEveryPositionRetainsTwoReleasedPresses() {
-        foreach (TextInputLanguage language in Enum.GetValues<TextInputLanguage>()) {
-            for (Layer layer = Layer.Base; layer < Layer.Reserved; layer++) {
-                foreach (ActionButton button in Enum.GetValues<ActionButton>()) {
-                    var h = new Harness(language);
-                    h.Step(20, State(layer));
-                    h.Step(100, State(layer, button));
-                    h.Step(110, State(layer));
-                    h.Step(120, State(layer, button));
-                    h.Step(130, State(layer));
-                    h.Step(144.99, State(layer));
-                    Check(h.Events.Count == 0, "neither quick press outputs before its own decision window");
-                    h.Step(145, State(layer));
-                    h.AssertTap(145, layer, button, language);
-                    h.Step(164.99, State(layer));
-                    Check(!h.Events.Any(e => e.Time > 145), "second released press keeps its full 45 ms window");
-                    h.Step(165, State(layer));
-                    h.AssertTap(165, layer, button, language);
-                    h.Step(300, State(layer));
-                    Check(!h.Events.Any(e => e.Time > 165) && h.Held.Count == 0,
-                        "two released presses give exactly two complete outputs: " + language + " " + layer + " " + button);
-                }
+        for (Layer layer = Layer.Base; layer < Layer.Reserved; layer++) {
+            foreach (ActionButton button in Enum.GetValues<ActionButton>()) {
+                var h = new Harness();
+                h.Step(20, State(layer));
+                h.Step(100, State(layer, button));
+                h.Step(110, State(layer));
+                h.Step(120, State(layer, button));
+                h.Step(130, State(layer));
+                h.Step(144.99, State(layer));
+                Check(h.Events.Count == 0, "neither quick press outputs before its own decision window");
+                h.Step(145, State(layer));
+                h.AssertTap(145, layer, button);
+                h.Step(164.99, State(layer));
+                Check(!h.Events.Any(e => e.Time > 145), "second released press keeps its full 45 ms window");
+                h.Step(165, State(layer));
+                h.AssertTap(165, layer, button);
+                h.Step(300, State(layer));
+                Check(!h.Events.Any(e => e.Time > 165) && h.Held.Count == 0,
+                    "two released presses give exactly two complete outputs: " + layer + " " + button);
             }
         }
     }
@@ -207,37 +204,6 @@ internal static class RapidActionRegressionTests {
         queuedModifier.AssertTap(165, Layer.R1, ActionButton.Down, ctrl: true);
     }
 
-    private static void VerifyLanguageSnapshots() {
-        var h = new Harness();
-        h.Step(20, State(Layer.R1));
-        h.Step(100, State(Layer.R1, ActionButton.Down));
-        h.Step(110, State(Layer.R1));
-        h.ToggleLanguage();
-        h.Step(120, State(Layer.R1, ActionButton.Down));
-        h.Step(130, State(Layer.R1));
-        Check((TextInputLanguage)h.HoldField(ActionButton.Down, "PendingLanguage") == TextInputLanguage.English,
-            "a new press snapshots the selected language");
-        h.Step(145, State(Layer.R1));
-        h.AssertTap(145, Layer.R1, ActionButton.Down, TextInputLanguage.Chinese);
-        h.ToggleLanguage();
-        h.Step(165, State(Layer.R1));
-        h.AssertTap(165, Layer.R1, ActionButton.Down, TextInputLanguage.English);
-
-        // Changing language while a character button remains held must not emit again.
-        h.Step(200, State(Layer.R1, ActionButton.Down));
-        h.Step(245, State(Layer.R1, ActionButton.Down));
-        h.AssertTap(245, Layer.R1, ActionButton.Down, TextInputLanguage.Chinese);
-        int count = h.Events.Count;
-        h.ToggleLanguage();
-        h.Step(300, State(Layer.R1, ActionButton.Down));
-        h.Step(310, State(Layer.R1));
-        Check(h.Events.Count == count, "switching language cannot reinterpret an already-output held action");
-        h.Step(320, State(Layer.R1, ActionButton.Down));
-        h.Step(330, State(Layer.R1));
-        h.Step(365, State(Layer.R1));
-        h.AssertTap(365, Layer.R1, ActionButton.Down, TextInputLanguage.English);
-    }
-
     private static void VerifyCleanupDropsAllPendingPresses() {
         var h = new Harness();
         h.Step(20, State(Layer.R1));
@@ -263,7 +229,6 @@ internal static class RapidActionRegressionTests {
         h.AssertTap(145, Layer.Base, ActionButton.Down);
         h.Step(165, State(Layer.Base, ActionButton.Down));
         Check(h.Events.Count(e => e.Time == 165) == 1 && h.Held.Count == 1, "second Base press becomes an ordinary held key after its own deadline");
-        h.ToggleLanguage();
         h.Step(464.99, State(Layer.Base, ActionButton.Down));
         Check(!h.Events.Any(e => e.Time > 165), "Base repeat delay starts at the actual second press output");
         h.Step(465, State(Layer.Base, ActionButton.Down));
@@ -410,7 +375,7 @@ internal static class RapidActionRegressionTests {
         internal readonly HashSet<int> Held = new();
         private double _now;
 
-        internal Harness(TextInputLanguage language = TextInputLanguage.Chinese) {
+        internal Harness() {
             var injector = new InputInjector(input => {
                 var stroke = Decode(input);
                 Events.Add(new TimedEvent(_now, stroke.Key, stroke.Up));
@@ -420,7 +385,6 @@ internal static class RapidActionRegressionTests {
             Set("_config", new Config());
             Set("_injector", injector);
             Set("_mapping", _mapping);
-            Set("_inputLanguage", language);
             Set("_holds", Array.CreateInstance(MapperType.GetNestedType("ButtonHold", BindingFlags.NonPublic), 8));
             Set("_prevDown", new bool[8]);
             foreach (string name in new[] { "_desiredLeftStickKeys", "_pressedLeftStickKeys", "_pendingLeftStickModifierTaps", "_accumulatedModifiers" })
@@ -455,20 +419,15 @@ internal static class RapidActionRegressionTests {
         }
 
         internal void Modifier(double now, PhysicalKey key) => Call("RegisterModifierBinding", key, now);
-        internal void ToggleLanguage() => Check((bool)Call("ApplyLanguageToggleCount", 1), "one toggle changes language");
-        internal KeyStroke Stroke(Layer layer, ActionButton button, TextInputLanguage language = TextInputLanguage.Chinese) => _mapping.Lookup(layer, button, language);
+        internal KeyStroke Stroke(Layer layer, ActionButton button) => _mapping.Lookup(layer, button);
         internal object Field(string name) => MapperType.GetField(name, PrivateInstance).GetValue(_mapper);
         private void Set(string name, object value) => MapperType.GetField(name, PrivateInstance).SetValue(_mapper, value);
         internal object Call(string name, params object[] values) => MapperType.GetMethod(name, PrivateInstance).Invoke(_mapper, values);
-        internal object HoldField(ActionButton button, string name) {
-            object hold = ((Array)Field("_holds")).GetValue((int)button);
-            return hold.GetType().GetField(name).GetValue(hold);
-        }
         internal void AssertTap(double now, Layer layer, ActionButton button,
-            TextInputLanguage language = TextInputLanguage.Chinese, bool ctrl = false) {
-            StrokeEvent[] expected = ExpectedTap(Stroke(layer, button, language), ctrl);
+            bool ctrl = false) {
+            StrokeEvent[] expected = ExpectedTap(Stroke(layer, button), ctrl);
             StrokeEvent[] actual = Events.Where(e => e.Time == now).Select(e => new StrokeEvent(e.Key, e.Up)).ToArray();
-            Check(actual.SequenceEqual(expected), $"output at {now} follows {language}/{layer}/{button}; expected {string.Join(',', expected)}, actual {string.Join(',', actual)}");
+            Check(actual.SequenceEqual(expected), $"output at {now} follows {layer}/{button}; expected {string.Join(',', expected)}, actual {string.Join(',', actual)}");
         }
     }
 }

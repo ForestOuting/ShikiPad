@@ -59,9 +59,6 @@ internal sealed class MapperForm : Form {
     private bool _createPendingTap;
     private bool _optionsPendingTap;
     private volatile bool _manualVisible;
-    private volatile TextInputLanguage _inputLanguage = TextInputLanguage.Chinese;
-    private int _pendingLanguageToggles;
-    private int _languagePageRefresh;
     private readonly object _consolePageLock = new object();
     private double _lastTickMs;
     private double _lastTickExceptionLogMs = -10000.0;
@@ -100,24 +97,16 @@ internal sealed class MapperForm : Form {
                         if (key.Key == ConsoleKey.Enter) {
                             lock (_consolePageLock) {
                                 if (_manualVisible) {
-                                    Program.PrintRunningHome(_config, _hid.DisplayName, _hid.State.Connected, _inputLanguage);
+                                    Program.PrintRunningHome(_config, _hid.DisplayName, _hid.State.Connected);
                                     _manualVisible = false;
                                 } else {
-                                    Program.PrintDetailedManual(_config, _inputLanguage);
+                                    Program.PrintDetailedManual(_config);
                                     _manualVisible = true;
                                 }
                             }
-                        } else if (key.Key == ConsoleKey.Tab) {
-                            Interlocked.Increment(ref _pendingLanguageToggles);
                         } else if (key.Key == ConsoleKey.Escape) {
                             CloseFromConsoleThread();
                             break;
-                        }
-                    }
-                    if (Interlocked.Exchange(ref _languagePageRefresh, 0) != 0) {
-                        lock (_consolePageLock) {
-                            if (_manualVisible) Program.PrintDetailedManual(_config, _inputLanguage);
-                            else Program.PrintRunningHome(_config, _hid.DisplayName, _hid.State.Connected, _inputLanguage);
                         }
                     }
                 } catch { }
@@ -223,7 +212,6 @@ internal sealed class MapperForm : Form {
     private void OnTick() {
         ControllerState s = _hid.State;
         double now = NowMs();
-        ApplyRequestedLanguageSwitch();
         double deltaSec = Clamp((now - _lastTickMs) / 1000.0, 0.0, MaxMouseFrameSeconds);
         _lastTickMs = now;
         bool preL1 = _prevL1;
@@ -249,8 +237,8 @@ internal sealed class MapperForm : Form {
         _runtimeReleased = false;
         if (!_printedConnectedGuide) {
             lock (_consolePageLock) {
-                if (_manualVisible) Program.PrintDetailedManual(_config, _inputLanguage);
-                else Program.PrintConnectedWelcome(_config, _hid.DisplayName, _inputLanguage);
+                if (_manualVisible) Program.PrintDetailedManual(_config);
+                else Program.PrintConnectedWelcome(_config, _hid.DisplayName);
             }
             _printedConnectedGuide = true;
         }
@@ -274,20 +262,6 @@ internal sealed class MapperForm : Form {
         UpdateRightStick(s, now, deltaSec, out pointerX, out pointerY);
         SendContinuousMouseOutputs(pointerX, pointerY, wheelDelta);
         ClearInactiveLayerOverlapFlags(s);
-    }
-
-    private void ApplyRequestedLanguageSwitch() {
-        if (!ApplyLanguageToggleCount(Interlocked.Exchange(ref _pendingLanguageToggles, 0))) return;
-        // Redraw on the console thread so ANSI rendering cannot stall input decisions.
-        Interlocked.Exchange(ref _languagePageRefresh, 1);
-    }
-
-    // Only the mapper thread changes the active layout. Pending actions keep their own snapshot.
-    private bool ApplyLanguageToggleCount(int count) {
-        if ((count & 1) == 0) return false;
-        _inputLanguage = _inputLanguage == TextInputLanguage.Chinese
-            ? TextInputLanguage.English : TextInputLanguage.Chinese;
-        return true;
     }
 
     private void UpdateTriggers(ControllerState s, double now) {
@@ -1525,7 +1499,7 @@ internal sealed class MapperForm : Form {
             bool prev = _prevDown[i];
             bool curr = currentDown[i];
             ButtonHold hold = _holds[i];
-            ResolvedActionStroke layerAction = ResolveActionStroke(_mapping.Lookup(layer, (ActionButton)i, _inputLanguage));
+            ResolvedActionStroke layerAction = ResolveActionStroke(_mapping.Lookup(layer, (ActionButton)i));
             KeyStroke layerKey = layerAction.Stroke;
 
             if (hold.Pending && !curr) hold.PendingReleased = true;
@@ -1551,7 +1525,7 @@ internal sealed class MapperForm : Form {
 
             if (!prev && curr) {
                 Layer initialLayer = InitialActionLayer(layer, now, layerMs);
-                ResolvedActionStroke initialAction = ResolveActionStroke(_mapping.Lookup(initialLayer, (ActionButton)i, _inputLanguage));
+                ResolvedActionStroke initialAction = ResolveActionStroke(_mapping.Lookup(initialLayer, (ActionButton)i));
                 KeyStroke key = initialAction.Stroke;
                 if (ShouldDeferInitialAction(initialLayer)) {
                     hold = CreatePendingAction(layer, layerMs, now);
@@ -1681,7 +1655,6 @@ internal sealed class MapperForm : Form {
         hold.PendingLayer = initialLayer;
         hold.PendingLayerMs = initialLayer == layer ? layerMs : LayerTimestamp(initialLayer);
         hold.PendingSinceMs = now;
-        hold.PendingLanguage = _inputLanguage;
         hold.PendingModifierMask = CaptureCurrentBindingModifiers();
         InitializePendingTrace(ref hold, layer, layerMs, now);
         return hold;
@@ -1727,7 +1700,7 @@ internal sealed class MapperForm : Form {
 
     private void FlushPendingAction(int index, ref ButtonHold hold, double now) {
         Layer resolvedLayer = hold.PendingResolvedLayer;
-        ResolvedActionStroke action = ResolveActionStroke(_mapping.Lookup(resolvedLayer, (ActionButton)index, hold.PendingLanguage));
+        ResolvedActionStroke action = ResolveActionStroke(_mapping.Lookup(resolvedLayer, (ActionButton)index));
         KeyStroke key = action.Stroke;
         if (key.IsNone) {
             // A held physical press must not enter the layer-change fallback
@@ -2767,7 +2740,6 @@ internal sealed class MapperForm : Form {
         public bool PendingReleased;
         public bool PendingReady;
         public Layer PendingResolvedLayer;
-        public TextInputLanguage PendingLanguage;
         public double PendingSinceMs;
         public Layer OriginalPendingLayer;
         public Layer PendingLayer;
