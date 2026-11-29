@@ -1,3 +1,3 @@
-Version: 5.5.8-classic-layout-SendInput
-GitCommit: 12ea40dcba236bd9ca01ee311ffba9de762c1e4a
+Version: 5.5.9-classic-layout-SendInput
+GitCommit: d8e8cd7d48124cb8a039366a15228a8f114431de
 WorkingTreeDirty: False
