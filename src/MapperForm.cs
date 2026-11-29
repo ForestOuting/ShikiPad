@@ -21,6 +21,8 @@ internal sealed class MapperForm : Form {
     private bool _debugSources;
     private bool _enabled;
     private bool _runtimeReleased = true;
+    private bool _runtimeReleasePending;
+    private long _inputGeneration;
     private bool _printedConnectedGuide;
     private bool _l2Pressed;
     private bool _r2Pressed;
@@ -197,15 +199,25 @@ internal sealed class MapperForm : Form {
 
     private void RunTickSafely() {
         try {
+            if (_runtimeReleasePending) {
+                CompletePendingRuntimeRelease();
+                _lastTickMs = NowMs();
+                return;
+            }
             OnTick();
         } catch (Exception ex) {
-            try {
-                ReleaseRuntimeHolds();
-                _runtimeReleased = true;
-            } catch {
+            if (!_runtimeReleasePending) {
+                _runtimeReleasePending = true;
+                try { CompletePendingRuntimeRelease(); } catch { }
             }
             LogTickException(ex);
         }
+    }
+
+    private void CompletePendingRuntimeRelease() {
+        ReleaseRuntimeHolds();
+        _runtimeReleased = true;
+        _runtimeReleasePending = false;
     }
 
     private void LogTickException(Exception ex) {
@@ -229,6 +241,17 @@ internal sealed class MapperForm : Form {
         double now = NowMs();
         double deltaSec = Clamp((now - _lastTickMs) / 1000.0, 0.0, MaxMouseFrameSeconds);
         _lastTickMs = now;
+        InputDiagnostics.ObserveFrame(s, _enabled);
+        if (s.Connected && s.InputGeneration != _inputGeneration) {
+            if (!_runtimeReleased) {
+                ReleaseRuntimeHolds();
+                _runtimeReleased = true;
+            }
+            _prevMute = false;
+            _muteLongPressTriggered = false;
+            _inputGeneration = s.InputGeneration;
+            deltaSec = 0.0;
+        }
         bool preL1 = _prevL1;
         bool preR1 = _prevR1;
         bool l1JustDown = s.L1 && !preL1;
@@ -240,9 +263,6 @@ internal sealed class MapperForm : Form {
         _prevL1 = s.L1;
         _prevR1 = s.R1;
 
-        // Bind cleanup caused by this report (including disabling mapping) to
-        // the same snapshot as the ordinary outputs that follow it.
-        InputDiagnostics.ObserveFrame(s, _enabled);
         UpdateEmergency(s, now);
         InputDiagnostics.ObserveFrame(s, _enabled);
         if (!s.Connected || !_enabled) {
@@ -2508,6 +2528,8 @@ internal sealed class MapperForm : Form {
         ReleaseTouchpadClickKey();
         if (_leftMouseButton.OutputDown) ReleaseMouseButton(0, "L3 runtime", ref _leftMouseButton);
         if (_rightMouseButton.OutputDown) ReleaseMouseButton(1, "R3 runtime", ref _rightMouseButton);
+        _injector.CurrentSource = "RuntimeRelease";
+        _injector.CurrentReason = "Release outstanding input";
         _injector.ReleaseAll();
         _leftMouseButton = new MouseButtonHold();
         _rightMouseButton = new MouseButtonHold();

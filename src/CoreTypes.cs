@@ -82,6 +82,7 @@ internal enum StickDirection {
 }
 
 internal sealed class ControllerState {
+    internal long InputGeneration;
     internal long ReportReceivedTicks;
     internal long ReportSequence;
     internal int InputReportLength;

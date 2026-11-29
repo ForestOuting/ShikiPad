@@ -46,13 +46,17 @@ internal sealed class DirectHidController {
 
     internal ControllerState GetCurrentState(long nowTicks) {
         ControllerState snapshot = State;
-        // Untimestamped states are used only by deterministic/offline callers.
-        // Every state published by the actual reader has a monotonic timestamp.
-        if (snapshot.Connected && snapshot.ReportReceivedTicks > 0 &&
-            nowTicks - snapshot.ReportReceivedTicks >= ReportTimeoutTicks) {
-            return DisconnectedState;
-        }
-        return snapshot;
+        return HasTimedOut(snapshot, nowTicks) ? DisconnectedState : snapshot;
+    }
+
+    private static bool HasTimedOut(ControllerState snapshot, long nowTicks) {
+        return snapshot.Connected && snapshot.ReportReceivedTicks > 0 &&
+            nowTicks - snapshot.ReportReceivedTicks >= ReportTimeoutTicks;
+    }
+
+    private void PublishDisconnected() {
+        ControllerState previous = State;
+        if (previous.Connected) State = new ControllerState { InputGeneration = previous.InputGeneration + 1 };
     }
 
     public void Start() {
@@ -64,7 +68,7 @@ internal sealed class DirectHidController {
                 try {
                     Loop(stopSignal.Token);
                 } finally {
-                    State = new ControllerState();
+                    PublishDisconnected();
                     lock (_lifecycleLock) {
                         _stopSignal = null;
                         stopSignal.Dispose();
@@ -110,7 +114,7 @@ internal sealed class DirectHidController {
             } catch (Exception ex) {
                 LogHidError("HID 读取失败：" + ex.GetType().Name + "：" + ex.Message);
             } finally {
-                State = new ControllerState();
+                PublishDisconnected();
             }
             // Publish disconnection before retrying so held outputs can be released.
             if (cancellationToken.WaitHandle.WaitOne(1000)) break;
@@ -215,12 +219,16 @@ internal sealed class DirectHidController {
         if (!TryParseDualSenseReportSpan(r, out s)) {
             // Rejecting the report must also invalidate the old input. Leaving
             // State intact here would continue moving from its previous value.
-            State = DisconnectedState;
+            PublishDisconnected();
             InputDiagnostics.RecordInvalidReport(r, _inputDevicePath);
             LogHidError("忽略了无法解析的 DualSense HID 报告（长度 " + r.Length + "）。");
             return false;
         }
         s.ReportReceivedTicks = Stopwatch.GetTimestamp();
+        ControllerState previous = State;
+        // Carry the boundary with the next valid report even if the mapper
+        // never sampled the intervening invalid or expired state.
+        s.InputGeneration = previous.InputGeneration + (HasTimedOut(previous, s.ReportReceivedTicks) ? 1 : 0);
         s.ReportSequence = Interlocked.Increment(ref _reportSequence);
         s.InputDevicePath = _inputDevicePath;
         InputDiagnostics.RecordReport(s, r);

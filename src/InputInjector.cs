@@ -211,8 +211,6 @@ internal sealed class InputInjector {
             List<INPUT> inputs = new List<INPUT>();
             inputs.Add(input);
             Send(inputs, "MouseButton(" + button + ", " + down + ")");
-            if (button == 0) _leftMouseHeld = down;
-            else _rightMouseHeld = down;
         }
     }
 
@@ -236,17 +234,8 @@ internal sealed class InputInjector {
     public void ReleaseAll() {
         List<INPUT> inputs = new List<INPUT>();
         lock (_heldLock) {
-            HashSet<int> releases = new HashSet<int>();
-            foreach (PhysicalKey key in _heldKeys) {
-                KeyDef def;
-                if (_keys.TryGetValue(key, out def)) {
-                    AddKey(inputs, def, true);
-                    releases.Add(KeyIdentity(inputs[inputs.Count - 1].ki));
-                }
-            }
-            foreach (var delivered in _deliveredKeys) {
-                if (!releases.Add(delivered.Key)) continue;
-                KEYBDINPUT keyboard = delivered.Value;
+            foreach (KEYBDINPUT delivered in _deliveredKeys.Values) {
+                KEYBDINPUT keyboard = delivered;
                 keyboard.dwFlags |= KEYEVENTF_KEYUP;
                 INPUT input = new INPUT();
                 input.type = INPUT_KEYBOARD;
@@ -257,11 +246,9 @@ internal sealed class InputInjector {
             if (_leftMouseHeld) AddMouseButton(inputs, 0, false);
             if (_rightMouseHeld) AddMouseButton(inputs, 1, false);
 
-            Send(inputs, "ReleaseAll", true);
+            Send(inputs, "ReleaseAll", releasing: true);
             _heldKeys.Clear();
             _modifierHoldCounts.Clear();
-            _leftMouseHeld = false;
-            _rightMouseHeld = false;
         }
     }
 
@@ -383,10 +370,10 @@ internal sealed class InputInjector {
         input.mi = mouse;
         inputs.Add(input);
     }
-    private void Send(List<INPUT> inputs, string actionType, bool allowDuringShutdown = false) {
+    private void Send(List<INPUT> inputs, string actionType, bool releasing = false) {
         if (inputs.Count == 0) return;
         lock (_heldLock) {
-            if (_shutdownRequested && !allowDuringShutdown) {
+            if (_shutdownRequested && !releasing) {
                 throw new InvalidOperationException("ShikiPad 输入输出已关闭。");
             }
             string failedStrokeType = null;
@@ -400,12 +387,22 @@ internal sealed class InputInjector {
                     onlyPermissionFailures &= _permissionBlocked?.Invoke() == true;
 #endif
                     if (failedStrokeType == null) failedStrokeType = input.type == INPUT_KEYBOARD ? "keyboard" : "mouse";
+                    // Later strokes of a normal action may depend on this one.
+                    // Releases in a cleanup are independent and can still proceed.
+                    if (!releasing) break;
                     continue;
                 }
                 if (input.type == INPUT_KEYBOARD) {
                     int identity = KeyIdentity(input.ki);
                     if ((input.ki.dwFlags & KEYEVENTF_KEYUP) != 0) _deliveredKeys.Remove(identity);
                     else _deliveredKeys[identity] = input.ki;
+                } else {
+                    switch (input.mi.dwFlags) {
+                        case MOUSEEVENTF_LEFTDOWN: _leftMouseHeld = true; break;
+                        case MOUSEEVENTF_LEFTUP: _leftMouseHeld = false; break;
+                        case MOUSEEVENTF_RIGHTDOWN: _rightMouseHeld = true; break;
+                        case MOUSEEVENTF_RIGHTUP: _rightMouseHeld = false; break;
+                    }
                 }
             }
             if (failedStrokeType != null) {

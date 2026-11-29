@@ -213,6 +213,7 @@ internal static class InputDiagnostics {
                     ControllerState state = entry.State;
                     _writer.WriteLine(JsonSerializer.Serialize(new {
                         kind = entry.Kind, qpc = entry.Ticks, startedQpc = entry.StartedTicks, frameKnown = state != null,
+                        inputGeneration = state?.InputGeneration,
                         reportSequence = state?.ReportSequence ?? 0, receivedQpc = state?.ReportReceivedTicks ?? 0,
                         hardwareSequence = state?.HardwareSequence ?? 0,
                         reportId = entry.ReportId ?? state?.InputReportId,

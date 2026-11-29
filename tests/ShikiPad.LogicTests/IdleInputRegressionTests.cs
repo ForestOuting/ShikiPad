@@ -11,6 +11,8 @@ internal static class IdleInputRegressionTests {
         VerifyMovementThenCenter(ref silentTicks);
         VerifyEmptyCleanupAndDisconnect(ref silentTicks);
         VerifyExpiredReportCannotReplayMovement(ref silentTicks);
+        VerifyRecoveryCannotReplayPendingClick();
+        VerifyMapperWaitsForFailedCleanup();
         VerifyFormerDriftSamplesAreSilent(ref silentTicks);
         var outside = VerifySmallAxesOutsideCircularDeadzone();
         Console.WriteLine($"Idle input: {radialBytePositions} USB positions inside the 5% circle; {silentTicks} complete mapper ticks emitted no input. " +
@@ -198,31 +200,84 @@ internal static class IdleInputRegressionTests {
         return (firstTick, x, y);
     }
 
+    private static void VerifyRecoveryCannotReplayPendingClick() {
+        foreach (bool invalidPacket in new[] { true, false }) {
+            var h = new Harness(new Config { ModifierBindingWindowMs = 1 });
+            byte[] report = NeutralReport(128, 128, 128, 128);
+            report[9] = 0x40; // L3 enters the existing modifier binding window.
+            h.ReadReport(report);
+            h.Tick(h.HidState);
+            Check(h.Events.Count == 0, "the initial L3 press is still pending");
+
+            if (invalidPacket) h.ReadReport(report[..10]);
+            else h.HidState.ReportReceivedTicks -= 2 * DirectHidController.ReportTimeoutTicks;
+
+            report[9] = 0;
+            h.ReadReport(report);
+            // No mapper tick observed the broken input between the valid reports.
+            Thread.Sleep(5);
+            h.SilentTick(h.HidState);
+            h.SilentTick(h.HidState);
+        }
+    }
+
+    private static void VerifyMapperWaitsForFailedCleanup() {
+        bool rejectRelease = false;
+        var h = new Harness(accept: input => !rejectRelease || input.type != 0 || input.mi.dwFlags != 4);
+        h.Tick(new ControllerState { Connected = true });
+        h.Injector.MouseButton(0, true);
+        rejectRelease = true;
+        h.SafeTick(new ControllerState()); // Disconnect while the native button-up is rejected.
+        h.Events.Clear();
+        var recovered = new ControllerState { Connected = true, RX = 1 };
+        h.SafeTick(recovered);
+        Check(h.Events.Count == 0, "new motion waits while the preceding mouse release is still rejected");
+
+        rejectRelease = false;
+        h.SafeTick(recovered);
+        Check(h.Events.Count == 1 && h.Events[0].type == 0 && h.Events[0].mi.dwFlags == 4,
+            "the successful cleanup tick sends only the outstanding button-up");
+        h.SafeTick(recovered);
+        Check(h.Events.Count == 2 && h.Events[1].type == 0 && h.Events[1].mi.dwFlags == 1,
+            "mapping resumes once the preceding input is released");
+    }
+
     private static ControllerState ParseReport(byte lx, byte ly, byte rx, byte ry) {
+        Check(DirectHidController.TryParseDualSenseReportSpan(NeutralReport(lx, ly, rx, ry), out ControllerState state), "synthetic USB report parses");
+        return state;
+    }
+
+    private static byte[] NeutralReport(byte lx, byte ly, byte rx, byte ry) {
         byte[] report = new byte[64];
         report[0] = 1;
         report[1] = lx; report[2] = ly; report[3] = rx; report[4] = ry;
         report[8] = 8; // Neutral hat; zero would mean D-pad up.
         report[33] = report[37] = 0x80; // Both touch points inactive.
-        Check(DirectHidController.TryParseDualSenseReportSpan(report, out ControllerState state), "synthetic USB report parses");
-        return state;
+        return report;
     }
 
     private sealed class Harness {
         private const BindingFlags PrivateInstance = BindingFlags.Instance | BindingFlags.NonPublic;
         private static readonly Type MapperType = typeof(MapperForm);
         private static readonly MethodInfo TickMethod = MapperType.GetMethod("OnTick", PrivateInstance);
+        private static readonly MethodInfo SafeTickMethod = MapperType.GetMethod("RunTickSafely", PrivateInstance);
         private static readonly MethodInfo PointerMethod = MapperType.GetMethod("UpdateRightStick", PrivateInstance);
         private static readonly MethodInfo SendMethod = MapperType.GetMethod("SendContinuousMouseOutputs", PrivateInstance);
         private static readonly MethodInfo CleanupMethod = MapperType.GetMethod("ReleaseRuntimeHolds", PrivateInstance);
+        private delegate bool ReadInputReport(ReadOnlySpan<byte> report);
+        private static readonly MethodInfo ReadMethod = typeof(DirectHidController).GetMethod("ParseReport", PrivateInstance);
         private readonly object _mapper = RuntimeHelpers.GetUninitializedObject(MapperType);
         private readonly Stopwatch _clock = Stopwatch.StartNew();
         private readonly DirectHidController _hid = new(() => throw new Exception("Idle-input tests must never open a device."));
         internal readonly List<InputInjector.INPUT> Events = new();
         internal readonly InputInjector Injector;
 
-        internal Harness(Config config = null) {
-            Injector = new InputInjector(input => { Events.Add(input); return true; });
+        internal Harness(Config config = null, Func<InputInjector.INPUT, bool> accept = null) {
+            Injector = new InputInjector(input => {
+                if (accept != null && !accept(input)) return false;
+                Events.Add(input);
+                return true;
+            });
             Set("_config", config ?? new Config());
             Set("_enabled", true);
             Set("_injector", Injector);
@@ -242,12 +297,17 @@ internal static class IdleInputRegressionTests {
         }
 
         internal bool Enabled { set => Set("_enabled", value); }
+        internal ControllerState HidState => _hid.State;
+        internal void ReadReport(byte[] report) => ReadMethod.CreateDelegate<ReadInputReport>(_hid)(report);
 
-        internal void Tick(ControllerState state) {
+        internal void Tick(ControllerState state) => TickWith(TickMethod, state);
+        internal void SafeTick(ControllerState state) => TickWith(SafeTickMethod, state);
+
+        private void TickWith(MethodInfo method, ControllerState state) {
             _hid.State = state;
             Set("_printedConnectedGuide", true); // Avoid console/UI paths; the actual mapping cycle is unchanged.
             Set("_lastTickMs", _clock.Elapsed.TotalMilliseconds - 1.0);
-            TickMethod.Invoke(_mapper, null);
+            method.Invoke(_mapper, null);
         }
 
         internal void SilentTick(ControllerState state) {

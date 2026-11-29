@@ -4,6 +4,7 @@ using System.Threading.Channels;
 internal static class FaultRegressionTests {
     internal static void Run() {
         VerifyPartialShortcutCleanup();
+        VerifyCleanupRetriesOnlyOutstandingReleases();
         VerifySuccessfulOutputOrder();
         VerifyShutdownRejectsLateOutput();
         VerifyHidCancellationAndBufferReuse();
@@ -26,9 +27,12 @@ internal static class FaultRegressionTests {
             var output = new FakeOutput();
             var injector = new InputInjector(output.Send);
             injector.KeyDown(PhysicalKey.LCtrl);
+            output.Events.Clear();
             output.Failure = shortcut[failingEvent];
             Throws(() => injector.KeyTapExact(PhysicalKey.S, true, false, false, true));
             Check(output.FailedAttempts == 2, "a failed stroke is retried exactly once");
+            Check(output.Events.SequenceEqual(shortcut.Take(failingEvent)),
+                "a failed shortcut must stop before sending any of its later strokes");
 
             // A failed cleanup must keep the outstanding keys available for the next cleanup.
             if (output.Failure.Value.Up && output.Held.Contains(output.Failure.Value.Key)) {
@@ -50,6 +54,29 @@ internal static class FaultRegressionTests {
         tapOutput.Failure = null;
         tap.ReleaseAll();
         Check(tapOutput.Held.Count == 0, "temporary tap key is released even without a logical hold");
+    }
+
+    private static void VerifyCleanupRetriesOnlyOutstandingReleases() {
+        var releases = new List<InputInjector.INPUT>();
+        bool blockRightUp = true;
+        var injector = new InputInjector(input => {
+            if (input.type == 0 && input.mi.dwFlags == 16 && blockRightUp) return false;
+            releases.Add(input);
+            return true;
+        });
+        injector.KeyDown(PhysicalKey.LCtrl);
+        injector.MouseButton(0, true);
+        injector.MouseButton(1, true);
+        releases.Clear();
+        Throws(injector.ReleaseAll);
+        Check(releases.Count == 2 && releases.Any(e => e.type == 1 && (e.ki.dwFlags & 2) != 0) &&
+            releases.Any(e => e.type == 0 && e.mi.dwFlags == 4), "one rejected release does not block the other confirmed releases");
+
+        blockRightUp = false;
+        releases.Clear();
+        injector.ReleaseAll();
+        Check(releases.Count == 1 && releases[0].type == 0 && releases[0].mi.dwFlags == 16,
+            "retry releases only the input still held by the backend");
     }
 
     private static void VerifySuccessfulOutputOrder() {

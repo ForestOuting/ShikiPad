@@ -78,13 +78,13 @@ if ($LASTEXITCODE -ne 0) {
 
 $publishedExe = Join-Path $publishDir 'ShikiPad.exe'
 $version = (Get-Item -LiteralPath $publishedExe).VersionInfo
-if ($version.FileVersion -ne '5.5.7.0' -or $version.ProductVersion -ne "5.5.7-classic-layout-$InputBackend") {
+if ($version.FileVersion -ne '5.5.8.0' -or $version.ProductVersion -ne "5.5.8-classic-layout-$InputBackend") {
     throw "Unexpected published version: $($version.FileVersion) / $($version.ProductVersion)."
 }
 
 $signature = Get-AuthenticodeSignature -LiteralPath $publishedExe
 if (!$AllowUnsigned -and $signature.Status -ne 'Valid') {
-    throw "ShikiPad.exe failed Authenticode validation ($($signature.Status)). Use -AllowUnsigned only for an internal test package."
+    throw "ShikiPad.exe failed Authenticode validation ($($signature.Status)). Pass -AllowUnsigned to explicitly allow an unsigned package."
 }
 
 $packageFiles = @(
@@ -151,6 +151,7 @@ try {
 
 if ($deployRootExe) {
     Copy-Item -LiteralPath $publishedExe -Destination $rootExe -Force
+    Copy-Item -LiteralPath (Join-Path $packageDir 'BUILD_INFO.txt') -Destination $root -Force
     Copy-Item -LiteralPath (Join-Path $packageDir 'SHA256SUMS.txt') -Destination $hashFile -Force
 }
 Move-Item -LiteralPath $temporaryZip -Destination $zipPath -Force
@@ -165,6 +166,6 @@ foreach ($path in @($publishDir, $packageDir)) {
 if ((Test-Path -LiteralPath $releaseDir) -and @(Get-ChildItem -LiteralPath $releaseDir -Force).Count -eq 0) {
     Remove-Item -LiteralPath $releaseDir -Force
 }
-Write-Host "ShikiPad 5.5.7 classic-layout $InputBackend package created: $zipPath"
+Write-Host "ShikiPad 5.5.8 classic-layout $InputBackend package created: $zipPath"
 Write-Host "ZIP SHA256: $zipHash"
 Write-Host "Upload this ZIP as a GitHub Release asset; do not commit it to the repository."
