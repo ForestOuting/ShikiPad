@@ -1,5 +1,11 @@
 # Release Notes
 
+## v5.5.6 文档规范整理 - 2026-11-29
+
+- 使用说明移除个人任务栏快捷方式、本机安装状态、历史备份文件名及本机研究路径，仓库结构保留通用目录用途。
+- 修正时序说明中的旧默认值，区分当前经典键位和历史双布局研究资料。
+- 两个发布包同步更新说明与校验清单；手柄映射、手势和运行逻辑沿用 v5.5.5。
+
 ## v5.5.5 二指手势管理虚拟桌面 - 2026-11-29
 
 - 二指手势最终落在右区时，右滑改为 `Win + Ctrl + D`，新增并切换到虚拟桌面；左滑改为 `Win + Ctrl + F4`，关闭当前虚拟桌面。
@@ -106,7 +112,7 @@
 - Preserved the Windows HID reader, controller report conversion, mapper, gestures, layer/modifier rules, continuous-input integration and all mapping/timing defaults. Administrator execution and HidHide usage remain unchanged; the existing `C:\ShikiPad\ShikiPad.exe` whitelist path can be reused.
 - Removed the Interception wrapper, runtime library, driver installer and driver-management scripts from this branch and its release package. Updating the EXE does not uninstall an existing system driver; use the complete original package's uninstall entry and restart Windows if removal is desired.
 - Added regressions for the x64 native input layout, absence of Interception imports, physical-key scan codes and extended flags, signed high-resolution wheel deltas, mouse-button cleanup and initialization without the Interception library. These checks use simulated output and do not send desktop input.
-- Preserved the original Interception version on GitHub `main` at `7fb6d57`; the new version uses `codex/sendinput`. The local original-package backup is `ShikiPad-release-interception-7fb6d57.zip` and is not committed to Git.
+- Preserved the original Interception version on GitHub `main` at `7fb6d57`; the new version uses `codex/sendinput`.
 - Updated package metadata to file version `5.2.1.0` and informational version `5.2.1-sendinput`. The current unsigned package is for internal verification; actual controller/application compatibility, including special input environments and protected desktops, is not claimed as verified.
 
 ## V5.2 maintenance - 2026-10-18

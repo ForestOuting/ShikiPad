@@ -13,13 +13,14 @@ Set-StrictMode -Version Latest
 $root = Split-Path -Parent $PSScriptRoot
 $project = Join-Path $root 'ShikiPad.csproj'
 $releaseDir = Join-Path $root 'release'
-$publishDir = Join-Path $releaseDir "publish-$InputBackend"
-$packageDir = Join-Path $releaseDir "ShikiPad-$InputBackend"
+$buildDir = Join-Path $releaseDir 'builds'
+$publishDir = Join-Path $buildDir "publish-$InputBackend"
+$packageDir = Join-Path $buildDir "ShikiPad-$InputBackend"
 $driverBuild = $InputBackend -eq 'Interception'
 $deployRootExe = !$driverBuild -and !$PackageOnly
 $zipName = if ($driverBuild) { 'ShikiPad-release-Interception.zip' } else { 'ShikiPad.zip' }
 $zipPath = Join-Path $root $zipName
-$temporaryZip = Join-Path $releaseDir "$InputBackend.tmp.zip"
+$temporaryZip = Join-Path $buildDir "$InputBackend.tmp.zip"
 $rootExe = Join-Path $root 'ShikiPad.exe'
 $hashFile = Join-Path $root 'SHA256SUMS.txt'
 
@@ -77,7 +78,7 @@ if ($LASTEXITCODE -ne 0) {
 
 $publishedExe = Join-Path $publishDir 'ShikiPad.exe'
 $version = (Get-Item -LiteralPath $publishedExe).VersionInfo
-if ($version.FileVersion -ne '5.5.5.0' -or $version.ProductVersion -ne "5.5.5-classic-layout-$InputBackend") {
+if ($version.FileVersion -ne '5.5.6.0' -or $version.ProductVersion -ne "5.5.6-classic-layout-$InputBackend") {
     throw "Unexpected published version: $($version.FileVersion) / $($version.ProductVersion)."
 }
 
@@ -164,6 +165,6 @@ foreach ($path in @($publishDir, $packageDir)) {
 if ((Test-Path -LiteralPath $releaseDir) -and @(Get-ChildItem -LiteralPath $releaseDir -Force).Count -eq 0) {
     Remove-Item -LiteralPath $releaseDir -Force
 }
-Write-Host "ShikiPad 5.5.5 classic-layout $InputBackend package created: $zipPath"
+Write-Host "ShikiPad 5.5.6 classic-layout $InputBackend package created: $zipPath"
 Write-Host "ZIP SHA256: $zipHash"
 Write-Host "Upload this ZIP as a GitHub Release asset; do not commit it to the repository."

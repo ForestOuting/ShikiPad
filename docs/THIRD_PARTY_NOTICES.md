@@ -1,6 +1,6 @@
 # 第三方组件说明
 
-本文件说明 ShikiPad 5.5.5 两个版本的系统依赖、研究数据和第三方组件关系。
+本文件说明 ShikiPad 5.5.6 两个版本的系统依赖、研究数据和第三方组件关系。
 
 ## Windows 与 .NET
 
@@ -34,4 +34,4 @@
 - [pypinyin](https://github.com/mozillazg/python-pinyin) 0.55.0 与 [pypinyin-dict](https://github.com/mozillazg/pypinyin-dict) 0.9.0：程序采用 MIT；中文词组注音使用其 CC-CEDICT 数据，词典内容遵循各自上游许可。
 - [ManyThings/Tatoeba 中英句对](https://www.manythings.org/anki/)：本次使用保存日期为 2026-02-13 的资料。源句采用 CC BY 2.0 France，原作者/句子 ID 随原始文件保留。发布包包含汇总动作统计，不包含该外部原句库。
 
-研究来源与哈希见 `docs/LAYOUT_EVALUATION.json`；原始研究文件保存在本地 `C:\ShikiPad-layout-study`。这些研究依赖不构成程序的运行时依赖。
+研究来源与哈希见 `docs/LAYOUT_EVALUATION.json`。原始研究工具与语料不包含在发布包中，也不是程序的运行时依赖。

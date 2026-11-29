@@ -1,6 +1,8 @@
 # 中文全拼与英文布局
 
-适用版本：5.5.0–5.5.1，2026-10-23。5.5.1 沿用 5.5.0 的字母布局，另按用户要求调整三项时序默认值。完整键位见 [README](../README.md#打字键层)，路径见 [常用组合](COMMON_SEQUENCES.md)，可重算指标与约束见 [评估数据](LAYOUT_EVALUATION.json)。
+适用版本：5.5.0–5.5.1，2026-10-23。5.5.1 沿用 5.5.0 的字母布局，并调整三项时序默认值。历史动作路径见 [常用组合](COMMON_SEQUENCES.md)，评估指标与约束见 [评估数据](LAYOUT_EVALUATION.json)。
+
+本文为历史研究资料。5.5.2 及以后版本使用经典固定键位，本文的布局和指标不代表当前映射；当前键位见 [README](../README.md#打字键层)。
 
 ## 优先级与固定条件
 
@@ -83,7 +85,7 @@
 
 5.5.1 按用户要求将组合窗口改为 35 ms、前置归属窗口改为 40 ms、本体累计截点改为 30 ms；修饰判定仍为 45 ms，本体追溯上限仍为 30 ms。边界回归覆盖恰好到达及刚刚超过这些窗口、晚形成组合撤销单层接管，以及新单层等待完整组合窗口后才输出的情况。预判层、动作语言快照、退出释放、触发阈值、释放宽限及全部 64 输出继续检查。布局研究指标仍对应 5.5.0 的键位；本次时序调整没有改变字母位置或键层判定算法。
 
-## 仍需要本人实测的部分
+## 实际操作验证的范围
 
 - 长时间肩键保持、扳机压力、左右手力量差异、拇指尺寸与个人习惯，不能从文字语料可靠推算。
 - 输入法候选选择、纠错率、大小写和代码符号的完整编辑耗时尚未测量。现有功能已核对，但没有给这些动作编造速度收益。
@@ -96,6 +98,6 @@
 
 本轮外部/技术数据用于诊断，未向本轮搜索反馈；它们在前几轮已经看过，不能称完全未见过的最终留出集。原同源 train/validation 已合并训练，也不再作为独立验证。
 
-研究文件位于 `C:\ShikiPad-layout-study`：`optimizer/FragmentSearch.cs`、`optimizer/FrequencySearch.cs`、`verify_fragment_layouts.py`、`fragment-layouts.json`、`audit_common_units.py`。之前版本研究与 5.4.0 ZIP 留存。程序仅加载源码表；测试词串位于 `tests/ShikiPad.LogicTests/TypingSequenceCases.json`，不随程序运行加载。
+原始搜索工具和语料未随本仓库及发布包提供，不能仅凭随附报告完整重跑原始搜索；随附评估数据用于说明历史布局的指标和来源。程序仅加载源码表；测试词串位于 `tests/ShikiPad.LogicTests/TypingSequenceCases.json`，不随程序运行加载。
 
 来源：[wordfreq](https://github.com/rspeer/wordfreq)、[pypinyin](https://github.com/mozillazg/python-pinyin)、[pypinyin-dict](https://github.com/mozillazg/pypinyin-dict)、[ManyThings/Tatoeba](https://www.manythings.org/anki/)。

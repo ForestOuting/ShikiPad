@@ -1,6 +1,6 @@
 # ShikiPad
 
-ShikiPad 将有线 PS5 DualSense 映射为 Windows 键鼠。**5.5.5** 提供两个版本，经典键位、连按和手势相同，右摇杆死区均为 **3%**。二指右区右滑新增虚拟桌面，左滑关闭当前虚拟桌面。
+ShikiPad 将有线 PS5 DualSense 映射为 Windows 键鼠。**5.5.6** 提供两个版本，经典键位、连按和手势相同，右摇杆死区均为 **3%**。二指右区右滑新增虚拟桌面，左滑关闭当前虚拟桌面。
 
 | 版本 | 适用情况 |
 |---|---|
@@ -9,16 +9,16 @@ ShikiPad 将有线 PS5 DualSense 映射为 Windows 键鼠。**5.5.5** 提供两�
 
 ## 日常使用
 
-| 你要做什么 | 操作 |
+| 功能 | 操作 |
 |---|---|
 | 正常使用手柄键鼠映射 | 连接 DualSense USB，运行根目录的 **`ShikiPad.exe`**，允许管理员权限 |
-| 防止原始手柄产生重复输入 | 保留现有 HidHide 配置，白名单仍为 `C:\ShikiPad\ShikiPad.exe` |
+| 防止原始手柄产生重复输入 | 可选用 HidHide，将实际运行的 `ShikiPad.exe` 完整路径加入应用白名单 |
 
-本版恢复提交 `8d2576a` 的经典固定键位。按住 L1 时，方向键上、下、左、右分别输出 W、S、A、D。
+程序使用经典固定键位。按住 L1 时，方向键上、下、左、右分别输出 W、S、A、D。
 
-版本变化见[发布说明](docs/RELEASE_NOTES.md)。本版保留了 5.5.1 的连按修复，解决了等待判定期间同一动作键快速再次按下时丢失点击的问题。5.5.1 将组合窗口改为 **35 ms**、动作前置窗口改为 **40 ms**、本体累计截点改为 **30 ms**，含义与例子见[键层解析与时序](#键层解析与时序)。手柄读取、手势、修饰绑定、连发、管理员运行要求和 HidHide 用法保留。HidHide 可按需单独配置。
+版本变化见[发布说明](docs/RELEASE_NOTES.md)。同一动作键的快速重复点按会分别结算。当前组合窗口为 **35 ms**、动作前置窗口为 **40 ms**、本体累计截点为 **30 ms**，含义与例子见[键层解析与时序](#键层解析与时序)。HidHide 可按需单独配置。
 
-如需卸载已安装的 Interception，请先退出 ShikiPad，运行完整驱动包中的 `卸载驱动.cmd`，成功后保存工作并重启 Windows。两个版本共用 HidHide 白名单路径，切换时退出旧版并将所选包解压到原安装位置。
+如需卸载已安装的 Interception，请先退出 ShikiPad，运行完整驱动包中的 `卸载驱动.cmd`，成功后保存工作并重启 Windows。切换版本时退出旧版并将所选包解压到安装目录；程序路径不变时可沿用 HidHide 白名单。
 
 两份程序均未进行 Authenticode 签名。
 
@@ -40,7 +40,7 @@ ShikiPad 将有线 PS5 DualSense 映射为 Windows 键鼠。**5.5.5** 提供两�
 
 ## 页面与键位图
 
-保留原有主界面和映射说明页的排版。按 `Enter` 查看当前键位图，按 `Esc` 退出。映射说明页展示基础层、肩键与扳机键层，以及摇杆、触控板和静音键的作用；键位图直接读取实际输出表。
+按 `Enter` 查看当前键位图，按 `Esc` 退出。映射说明页展示基础层、肩键与扳机键层，以及摇杆、触控板和静音键的作用；键位图直接读取实际输出表。
 
 完整键位见[打字键层](#打字键层)。
 
@@ -60,11 +60,14 @@ ShikiPad 将有线 PS5 DualSense 映射为 Windows 键鼠。**5.5.5** 提供两�
 | `tests/` | 逻辑测试 |
 | `assets/` | 图标、程序清单与 README 截图 |
 | `docs/` | 布局设计、发布记录与第三方许可说明 |
-| `scripts/` | 发布脚本 |
-| `ShikiPad.exe` | SendInput 版单文件主程序 |
-| `ShikiPad.zip`、`ShikiPad-release-Interception.zip` | 无驱动版、驱动版发布包，位于根目录 |
-| `ShikiPad-release-interception-7fb6d57.zip` | 本次本地原版备份，包含旧驱动安装/卸载入口，被 Git 忽略 |
-| `ShikiPad-release-sendinput-5.2.1-before-layouts.zip` | 本次改布局前的 SendInput 版备份，被 Git 忽略 |
+| `scripts/` | 发布与驱动管理脚本 |
+| `driver/` | Interception 驱动安装工具 |
+| `ShikiPad.exe` | 构建或解压得到的主程序；版本及输出后端见 `BUILD_INFO.txt` |
+| `interception.dll`、`安装驱动.cmd`、`卸载驱动.cmd` | 驱动版运行库及驱动安装、卸载入口 |
+| `ShikiPad.zip`、`ShikiPad-release-Interception.zip` | 无驱动版、驱动版发布包，由打包脚本生成 |
+| `release/packages/<版本>/` | 按版本保存的正式 ZIP 与包级 SHA-256 校验清单 |
+| `release/builds/` | Git 管理的独立构建工作区及打包临时目录 |
+| `release/history/` | 历史构建与发布资料 |
 | `bin/`、`obj/` | 编译自动生成的目录，日常使用无需打开 |
 
 ## 支持范围
@@ -83,7 +86,7 @@ ShikiPad 将有线 PS5 DualSense 映射为 Windows 键鼠。**5.5.5** 提供两�
 将下面这句话复制给支持本机终端和文件操作的 Agent：
 
 ```text
-按照随包 README 帮我安装本地 ShikiPad.zip 中的 5.5.5 经典固定键位无驱动版，保留 HidHide，不安装 Interception，也不要自动卸载系统已有驱动。
+按照随包 README 安装 ShikiPad.zip 中的 5.5.6 经典固定键位无驱动版，不安装 Interception，不卸载已有驱动；若使用 HidHide，将实际运行的 ShikiPad.exe 路径加入应用白名单。
 ```
 
 启动时仍需确认 UAC 权限提示。安装无驱动版可跳过驱动安装和重启步骤。
@@ -96,7 +99,7 @@ ShikiPad 将有线 PS5 DualSense 映射为 Windows 键鼠。**5.5.5** 提供两�
 2. 安装 x64 版 `.NET 8 Desktop Runtime`；当前单文件程序是依赖框架发布，不是自包含运行时。
 3. 使用可传输数据的 USB 线连接官方 DualSense，并在 Windows 中确认手柄已经被识别。启动 ShikiPad 前保持手柄连接；不要使用蓝牙模式。
 4. 使用以下任一方式启动 ShikiPad：
-   - 在文件资源管理器中右键 `C:\ShikiPad\ShikiPad.exe`，选择“以管理员身份运行”。
+   - 在文件资源管理器中右键安装目录内的 `ShikiPad.exe`，选择“以管理员身份运行”。
    - 打开管理员 PowerShell，执行：
 
      ```powershell
@@ -104,7 +107,7 @@ ShikiPad 将有线 PS5 DualSense 映射为 Windows 键鼠。**5.5.5** 提供两�
      .\ShikiPad.exe
      ```
 
-5. 确认 UAC 中显示的程序路径是 `C:\ShikiPad\ShikiPad.exe`，然后允许启动。保持 ShikiPad 控制台窗口打开；关闭窗口会退出映射程序。
+5. 确认 UAC 中显示的是所选安装目录内的 `ShikiPad.exe`，然后允许启动。保持 ShikiPad 控制台窗口打开；关闭窗口会退出映射程序。
 6. 先验证基础映射：右摇杆移动鼠标，L3/R3 触发鼠标左键/右键，左摇杆正上或正下控制滚轮。再在常用软件中检查字符输入、修饰组合和触控板快捷键。
 
 以后使用时，只需先用 USB 连接 DualSense，再以管理员身份运行同一路径下的 `ShikiPad.exe`。同一 Windows 会话只运行一个实例。
@@ -113,7 +116,7 @@ ShikiPad 将有线 PS5 DualSense 映射为 Windows 键鼠。**5.5.5** 提供两�
 
 基础映射验证成功后，再用 HidHide 隐藏 DualSense，避免系统或游戏产生双重输入：
 
-1. 在 `Applications` 中加入 `ShikiPad.exe` 的准确路径。原来使用 `C:\ShikiPad\ShikiPad.exe` 的白名单可以继续使用。
+1. 在 `Applications` 中加入实际运行的 `ShikiPad.exe` 完整路径。更新后若路径不变，可继续使用原白名单。
 2. 取消 `Inverse application cloak`。
 3. 在 `Devices` 中勾选对应 DualSense；正常会出现红色锁图标。
 4. 勾选 `Filter-out disconnected`、`Gaming devices only`、`Enable device hiding`。
@@ -151,13 +154,13 @@ dotnet run --project tests/ShikiPad.LogicTests -c Release
 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\publish_release.ps1 -AllowUnsigned
 ```
 
-若保留既有 HidHide 白名单，退出正在运行的 ShikiPad 后，将构建得到的发布包部署回 `C:\ShikiPad`；直接从其他路径运行时必须更新 HidHide 白名单。
+安装路径以实际解压目录为准，上述命令以 `C:\ShikiPad` 为例。使用 HidHide 时，更新后若路径改变，应同步更新应用白名单。
 
 逻辑回归测试使用模拟输入和输出，不安装驱动、不向桌面发送按键；覆盖原有映射、手势和时序，以及 HID 读取取消、断开、短报告和组合快捷键部分发送失败后的释放。测试不能替代真实手柄与目标软件的接收验证。
 
-## 开机自启动
+## 登录自启动
 
-开机自启动需在管理员 PowerShell 中执行：
+登录 Windows 后自动启动 ShikiPad，需在管理员 PowerShell 中执行：
 
 ```powershell
 .\ShikiPad.exe --install-startup
@@ -169,7 +172,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\publish_release.ps
 .\ShikiPad.exe --uninstall-startup
 ```
 
-安装命令会创建名为 `ShikiPad` 的最高权限计划任务，并使用当前目录中的程序路径。移动文件夹后需要重新执行安装命令。普通“启动”文件夹无法可靠地绕过 UAC，因此不推荐。
+安装命令会创建名为 `ShikiPad` 的最高权限登录计划任务，并使用运行该命令的 EXE 路径。移动文件夹后需要重新执行安装命令。该设置只在执行安装命令后生效。
 
 ## 控制台页面
 
@@ -200,7 +203,7 @@ Base 表示方向键和四个图案键这八个位置对应的 `↑ → Tab Esc 
 
 修饰键来源只有左摇杆四个斜向扇区的 `Left Shift`、`Left Ctrl`、`Left Win`、`Left Alt`，以及 Create/Options 的 `Right Alt`、`Right Ctrl`。独立的 45 ms 修饰绑定只覆盖两类输入：L3/R3 鼠标键，以及方向键/图案键这八个动作位置在 Base、单层和组合层中的全部输出。Home、触控板三个按压键、静音键、摇杆滚轮、右摇杆移动和触控板滑动都不进入该窗口。
 
-键层先按照自己的 25/15/35/20/30 ms 规则解析，修饰键不会获得键层优先级，也不会冻结、回退或改写动作所属键层。动作按下时已经存在的修饰键，或动作按下后 45 ms 内出现的修饰键，只与最终由纯键层逻辑解析出的输出绑定。
+键层先按独立时序解析：组合窗口 35 ms、动作前置窗口 40 ms、动作后置窗口 15 ms、本体累计截点及追溯上限均为 30 ms。修饰键不会获得键层优先级，也不会冻结、回退或改写动作所属键层。动作按下时已经存在的修饰键，或动作按下后 45 ms 内出现的修饰键，只与最终由纯键层逻辑解析出的输出绑定。
 
 绑定归属于动作本身：单次虚拟点按会由修饰键完整包住；非连发的真实保持输出和 L3/R3 会让绑定引用保持到对应动作释放。Base 方向键等连发输入采用完整组合脉冲：首发以及之后每个连发节拍都会依次按下绑定修饰键和动作键，再依次释放动作键和该次绑定修饰键；因此不会出现修饰键一直保持、期间只重复动作键的状态。物理修饰键即使提前松开，已经记录的绑定掩码仍会用于后续每个连发脉冲，直到动作键本身松开。Home 只运行原有蓄力状态机，不作为 45 ms 窗口的被绑定动作；蓄力已经锁住的左摇杆修饰键仍会随 Base 方向键的每个连发脉冲一起触发和释放。
 
@@ -351,7 +354,7 @@ Base 表示方向键和四个图案键这八个位置对应的 `↑ → Tab Esc 
 - 每步结算：触发后，以最近一次结算点为起点；任一方向达到纵向 150 或横向 180 时结算一次，并立即把横向和纵向累计一起清零，以当前位置作为下一段起点。无论这一步是否产生快捷键反馈都执行清零，不保留斜向余量。
 - 时间连发：首次必须先移动 150/180；触发后即使保持不动或移动到另一侧，也按固定时间继续发送。沿当前方向再移动一个阈值只完成无反馈结算，不额外立即触发。
 - 反向：普通时间连发只有在原轴反向达到对应阈值时才立即发送反向快捷键，并以反向快捷键的间隔继续连发；垂直轴达到阈值只做无反馈结算。
-- 虚拟桌面使用 550 ms；窗口、标签页和浏览前进/后退使用 450 ms。
+- 单指切换虚拟桌面使用 550 ms；窗口、标签页和浏览前进/后退使用 450 ms。二指新增、关闭虚拟桌面不连发。
 - 距离连发：只用于左区 Alt-Tab 特殊手势；上下每 150、左右每 180 触发一次对应方向键，不依赖时间，每次触发后横纵累计一起清零。
 - 不连发：当前移动触点不抬起时不会再次触发；二指延续中的单次动作要让移动指抬起再放下。
 
@@ -367,7 +370,7 @@ Base 表示方向键和四个图案键这八个位置对应的 `↑ → Tab Esc 
 | `TouchGestureHoldStillDistance` | 100 | 二指触发后的静止指容差；达到该值立即结束本轮触控序列 |
 | `TouchGestureTimeRepeatDelayMs` | 450 ms | 普通时间连发首次等待 |
 | `TouchGestureTimeRepeatIntervalMs` | 450 ms | 普通时间连发固定间隔 |
-| `TouchGestureDesktopRepeatIntervalMs` | 550 ms | 虚拟桌面首次等待和固定间隔 |
+| `TouchGestureDesktopRepeatIntervalMs` | 550 ms | 单指切换虚拟桌面的首次等待和固定间隔 |
 
 ## 语音输入
 
@@ -491,7 +494,7 @@ R1＋R2 和 L1＋L2 不是合法组合，保持这两个键不会因时间经过
 
 ### 没有键鼠输出
 
-确认已安装 x64 `.NET 8 Desktop Runtime`，DualSense 已通过 USB 连接，并以管理员身份运行 `ShikiPad.exe`。如果配置过 HidHide，请确认当前 EXE 路径仍在白名单中。使用驱动版时，请确认已安装 Interception 并重启 Windows。键鼠后端 单次发送失败时会原样重试一次，连续失败会停止本轮映射并尝试统一释放，未成功释放的持有记录仍保留，避免静默结算成错误状态。
+确认已安装 x64 `.NET 8 Desktop Runtime`，DualSense 已通过 USB 连接，并以管理员身份运行 `ShikiPad.exe`。如果配置过 HidHide，请确认当前 EXE 路径仍在白名单中。使用驱动版时，请确认已安装 Interception 并重启 Windows。键鼠后端单次发送失败时会原样重试一次，连续失败会停止本轮映射并尝试统一释放，未成功释放的持有记录仍保留，避免静默结算成错误状态。
 
 如果普通桌面软件能收到输入，而某个窗口不能收到，请检查该软件的权限和输入支持。管理员启动有助于向相同或较低完整性级别的窗口发送输入，但不保证 UAC 安全桌面、登录界面或特殊软件可接收。Windows 接受事件也不等于软件一定响应；参见 [Microsoft SendInput 文档](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-sendinput)。
 
@@ -503,7 +506,7 @@ R1＋R2 和 L1＋L2 不是合法组合，保持这两个键不会因时间经过
 
 如果 Windows 仍能看到物理手柄，同一输入会同时被 ShikiPad 和系统/游戏处理。典型表现是保持 `Alt` 再按 `Tab` 时乱跳、`Win` 修饰键不稳定、游戏同时收到手柄导航。按安装章节配置 HidHide，并在修改后重新插拔手柄。
 
-若配置正确仍有系统抢输入，可尝试把整个文件夹放到 `C:\ShikiPad` 运行，并确认 HidHide Applications 中记录的是当前 `ShikiPad.exe` 的准确路径。
+若仍有系统抢输入，请复查 HidHide 的设备隐藏状态，并确认 `Applications` 中记录的是当前 `ShikiPad.exe` 的准确路径。
 
 ### 按键卡住或异常退出
 
