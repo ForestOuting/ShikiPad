@@ -1,6 +1,6 @@
 # ShikiPad
 
-ShikiPad 将有线 PS5 DualSense 映射为 Windows 键鼠。**5.5.3** 提供两个版本，经典键位、连按和手势相同。
+ShikiPad 将有线 PS5 DualSense 映射为 Windows 键鼠。**5.5.4** 提供两个版本，经典键位、连按和手势相同，右摇杆死区均为 **3%**。
 
 | 版本 | 适用情况 |
 |---|---|
@@ -20,7 +20,7 @@ ShikiPad 将有线 PS5 DualSense 映射为 Windows 键鼠。**5.5.3** 提供两�
 
 如需卸载已安装的 Interception，请先退出 ShikiPad，运行完整驱动包中的 `卸载驱动.cmd`，成功后保存工作并重启 Windows。两个版本共用 HidHide 白名单路径，切换时退出旧版并将所选包解压到原安装位置。
 
-当前本地两份程序均为未签名的内部验证版本。
+两份程序均未进行 Authenticode 签名。
 
 ## AI 编程（vibe coding）常用操作
 
@@ -82,7 +82,7 @@ ShikiPad 将有线 PS5 DualSense 映射为 Windows 键鼠。**5.5.3** 提供两�
 将下面这句话复制给支持本机终端和文件操作的 Agent：
 
 ```text
-按照随包 README 帮我安装本地 ShikiPad.zip 中的 5.5.3 经典固定键位无驱动版，保留 HidHide，不安装 Interception，也不要自动卸载系统已有驱动。
+按照随包 README 帮我安装本地 ShikiPad.zip 中的 5.5.4 经典固定键位无驱动版，保留 HidHide，不安装 Interception，也不要自动卸载系统已有驱动。
 ```
 
 启动时仍需确认 UAC 权限提示。安装无驱动版可跳过驱动安装和重启步骤。
@@ -244,17 +244,19 @@ Base 表示方向键和四个图案键这八个位置对应的 `↑ → Tab Esc 
 |---|---:|---|
 | `MouseSensitivity` | 1.5 | 整体灵敏度 |
 | `MouseMaxSpeed` | 20.0 | 推满时的基础最高速度系数 |
-| `RightStickDeadzone` | 0.015 | 鼠标移动死区 |
+| `RightStickDeadzone` | 0.03 | 3% 圆形死区；剩余行程重新映射到 0～1 |
 | `RightStickCurve` | `power` | 曲线类型；支持 `power` 和 `linear` |
 | `RightStickCurveExponent` | 3.0 | 半径幂曲线指数 |
-| `RightStickLowSpeedAssist` | 0.05 | 只补偿幂曲线靠近中心的低速段；推满速度不变 |
+| `RightStickLowSpeedAssist` | 0.05 | 补偿幂曲线的低速段；满量程速度不变 |
 | `RightStickSmoothingMs` | 5 ms | X/Y 输入的短指数平滑 |
 | 鼠标帧倍率 | 120.0 | 速度公式内部倍率 |
-| 鼠标取整阈值 | 0.5 px | 小数位移达到半像素后输出整数移动 |
+| 鼠标取整阈值 | 0.5 | 小数位移达到 0.5 个相对移动单位后输出整数移动 |
 | `MaxMouseFrameSeconds` | 0.05 s | 单帧积分上限，避免卡顿后大跳 |
 | `R3FreezeMs` | 60 ms | R3 按下瞬间冻结光标的时间 |
 
-右摇杆按连续速度积分：先平滑 X/Y，再计算 `radius = sqrt(x*x + y*y)` 和 `normalized = (radius - deadzone) / (1 - deadzone)`。`power` 曲线使用 `normalized ^ exponent + assist * normalized * (1 - normalized) ^ 2`；补偿权重在中心附近最大，随半径增加快速衰减，推满时严格为原来的 1.0，`linear` 曲线则不使用该补偿。每帧位移为 `direction * power * MouseMaxSpeed * deltaSec * 120 * MouseSensitivity`。X/Y 小数像素分别累计，达到 0.5 px 后输出整数，余数留到下一帧。
+右摇杆使用半径 3% 的圆形死区。原始半径不超过 `0.03` 时，立即停止移动并清空平滑状态和小数余量。越过死区后，对 X/Y 做 5 ms 指数平滑，再计算 `radius = sqrt(x*x + y*y)` 和 `normalized = clamp((radius - 0.03) / 0.97, 0, 1)`。剩余 97% 行程重新映射到 0～1，因此刚超过 3% 时速度从接近 0 开始增加，不会以最高速度的 3% 起跳。
+
+`power` 曲线保留原有的三次幂与低速补偿：`normalized ^ 3 + 0.05 * normalized * (1 - normalized) ^ 2`，并非纯三次幂曲线；`linear` 曲线不使用该补偿。曲线在 0～1 范围连续、单调，满量程时输出严格为 1.0。每帧位移为 `direction * power * MouseMaxSpeed * deltaSec * 120 * MouseSensitivity`；X/Y 小数位移分别累计，达到 0.5 个相对移动单位后输出整数，余数留到下一帧。当前内部满量程速度为 `20 * 120 * 1.5 = 3600` 个相对移动单位/秒；实际手柄推到底能否报告满量程、系统指针设置及目标软件的输入处理仍会影响最终移动效果。程序没有外圈量程校准。
 
 ## 触控板手势
 

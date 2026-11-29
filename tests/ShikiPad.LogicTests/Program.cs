@@ -21,6 +21,7 @@ static class Program {
         VerifyLeftStickSectors(mapper);
         VerifyIndependentOutputFlow(assembly, mapper);
         VerifyContinuousOutputsAdvanceTogether(assembly);
+        VerifyRightStickDeadzone(assembly);
         VerifyConfigurationGuards(assembly);
         VerifyPureBaseAndLayerSelection(assembly, mapper);
         FaultRegressionTests.Run();
@@ -340,6 +341,61 @@ static class Program {
             }
         }
         Equal(true, firstLowSpeedPointerTick > 0 && firstLowSpeedPointerTick <= 100, "5% normalized pointer movement responds within 100 ms");
+    }
+
+    private static void VerifyRightStickDeadzone(Assembly assembly) {
+        Type configType = RequiredType(assembly, "Config");
+        object config = Activator.CreateInstance(configType);
+        FieldInfo deadzone = configType.GetField("RightStickDeadzone");
+        Equal(0.03, deadzone.GetValue(config), "right-stick default deadzone is 3%");
+        Type pointerType = RequiredType(assembly, "RightStickMouseIntegrator");
+        MethodInfo update = pointerType.GetMethod("TryUpdate");
+
+        (int X, int Y) Step(object pointer, double x, double y, double deltaSec = 0.001) {
+            object[] args = { x, y, deltaSec, config, 0, 0 };
+            bool emitted = (bool)update.Invoke(pointer, args);
+            int dx = (int)args[4];
+            int dy = (int)args[5];
+            Equal(dx != 0 || dy != 0, emitted, "pointer output flag matches its actual delta");
+            return (dx, dy);
+        }
+
+        int DistanceOverOneSecond(double radius) {
+            object pointer = Activator.CreateInstance(pointerType);
+            int total = 0;
+            for (int tick = 0; tick < 1000; tick++) {
+                var delta = Step(pointer, radius, 0.0);
+                Equal(0, delta.Y, "horizontal stick input has no vertical movement");
+                total += delta.X;
+            }
+            return total;
+        }
+
+        foreach (var position in new[] { (0.0, 0.0), (0.02, 0.02), (0.03, 0.0), (-0.03, 0.0), (0.0, 0.03), (0.0, -0.03) }) {
+            object pointer = Activator.CreateInstance(pointerType);
+            for (int tick = 0; tick < 1000; tick++) {
+                Equal((0, 0), Step(pointer, position.Item1, position.Item2), "inside or on the 3% radial boundary never accumulates drift");
+            }
+        }
+
+        int previousDistance = DistanceOverOneSecond(0.0301);
+        Equal(0, previousDistance, "just crossing the deadzone starts near zero instead of jumping to the raw 3% speed");
+        foreach (double radius in new[] { 0.04, 0.1, 0.5, 1.0 }) {
+            int distance = DistanceOverOneSecond(radius);
+            Equal(true, distance > previousDistance, "larger stick deflections progressively increase pointer speed");
+            previousDistance = distance;
+        }
+        deadzone.SetValue(config, 0.015);
+        Equal(previousDistance, DistanceOverOneSecond(1.0), "increasing the deadzone preserves full-stick speed");
+        deadzone.SetValue(config, 0.03);
+
+        object residualPointer = Activator.CreateInstance(pointerType);
+        Equal((0, 0), Step(residualPointer, 1.0, 0.0, 0.0001), "a short full-stick sample leaves only a subpixel remainder");
+        Equal(true, Step(residualPointer, 1.0, 0.0, 0.0001).X > 0, "two such samples accumulate into visible movement");
+        residualPointer = Activator.CreateInstance(pointerType);
+        Equal((0, 0), Step(residualPointer, 1.0, 0.0, 0.0001), "prime a fresh subpixel remainder before returning to center");
+        Equal((0, 0), Step(residualPointer, 0.03, 0.0), "returning to the boundary immediately stops movement");
+        Equal((0, 0), Step(residualPointer, 1.0, 0.0, 0.0001), "returning to the deadzone clears the old subpixel remainder");
     }
 
     private static void VerifyConfigurationGuards(Assembly assembly) {
