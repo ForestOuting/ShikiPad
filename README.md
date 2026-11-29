@@ -1,6 +1,6 @@
 # ShikiPad
 
-ShikiPad 将有线 PS5 DualSense 映射为 Windows 键鼠。**v5.5.8** 提供无驱动版和驱动版，两者使用相同的经典键位、连按、手势和 **5%** 右摇杆死区。二指右区右滑新增虚拟桌面，左滑关闭当前虚拟桌面。
+ShikiPad 将有线 PS5 DualSense 映射为 Windows 键鼠。**v5.5.9** 提供无驱动版和驱动版，两者使用相同的经典键位、连按、手势和 **5%** 右摇杆死区。二指右区右滑新增虚拟桌面，左滑关闭当前虚拟桌面。
 
 | 版本 | 适用情况 |
 |---|---|
@@ -62,11 +62,17 @@ ShikiPad 将有线 PS5 DualSense 映射为 Windows 键鼠。**v5.5.8** 提供无
 | `docs/` | 布局设计、发布记录与第三方许可说明 |
 | `scripts/` | 发布与驱动管理脚本 |
 | `driver/` | Interception 驱动安装工具 |
-| `ShikiPad.exe` | 构建或解压得到的主程序；版本及输出后端见 `BUILD_INFO.txt` |
+| `ShikiPad.csproj` | 构建入口、发布版本和键鼠输出后端选项 |
+| `ShikiPad.exe`、`BUILD_INFO.txt`、`SHA256SUMS.txt` | 根目录主程序及对应的构建信息和校验清单 |
 | `interception.dll`、`安装驱动.cmd`、`卸载驱动.cmd` | 驱动版运行库及驱动安装、卸载入口 |
+
+以下内容由构建或发布流程在本地生成，Git 会忽略这些路径。公开下载见 [GitHub Releases](https://github.com/ForestOuting/ShikiPad/releases)。
+
+| 目录或文件 | 用途 |
+|---|---|
 | `ShikiPad.zip`、`ShikiPad-release-Interception.zip` | 无驱动版、驱动版发布包，由打包脚本生成 |
 | `release/packages/<版本>/` | 按版本保存的正式 ZIP 与包级 SHA-256 校验清单 |
-| `release/builds/` | Git 管理的独立构建工作区及打包临时目录 |
+| `release/builds/` | 独立构建工作区及打包临时目录 |
 | `release/history/` | 历史构建与发布资料 |
 | `bin/`、`obj/` | 编译自动生成的目录，日常使用无需打开 |
 
@@ -141,7 +147,7 @@ ShikiPad 将有线 PS5 DualSense 映射为 Windows 键鼠。**v5.5.8** 提供无
 | `BUILD_INFO.txt` | 发布版本、源码提交与工作树状态 |
 | `assets/readme/` | 旧版外观参考截图；当前键位请看程序页面及本文表格 |
 
-打包脚本默认生成无驱动版并更新根目录的 `ShikiPad.exe`、`BUILD_INFO.txt` 和校验清单。程序运行期间可用 `-PackageOnly` 仅生成 ZIP。使用 `-InputBackend Interception` 生成带驱动的独立 ZIP，其中另含 `interception.dll`、驱动安装器及安装和卸载脚本。
+制作发布包时可在独立、干净的 Git 工作区使用 `-PackageOnly`。该选项只生成 ZIP，适用于安装目录仍在使用的情况。默认模式还会更新根目录的 `ShikiPad.exe`、`BUILD_INFO.txt` 和校验清单。使用 `-InputBackend Interception` 生成带驱动的独立 ZIP，其中另含 `interception.dll`、驱动安装器及安装和卸载脚本。
 
 脚本会检查源码状态、文件版本、输出后端和签名，再生成 SHA-256 清单。使用 `-AllowUnsigned` 可生成未签名包。测试未提交的源码改动时可另加 `-AllowDirty`。
 
@@ -151,7 +157,8 @@ ShikiPad 将有线 PS5 DualSense 映射为 Windows 键鼠。**v5.5.8** 提供无
 Set-Location C:\ShikiPad
 dotnet build -c Release
 dotnet run --project tests/ShikiPad.LogicTests -c Release
-powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\publish_release.ps1 -AllowUnsigned
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\publish_release.ps1 -InputBackend SendInput -PackageOnly -AllowUnsigned
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\publish_release.ps1 -InputBackend Interception -PackageOnly -AllowUnsigned
 ```
 
 安装路径以实际解压目录为准，上述命令以 `C:\ShikiPad` 为例。使用 HidHide 时，更新后若路径改变，应同步更新应用白名单。

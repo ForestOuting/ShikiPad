@@ -24,20 +24,37 @@ $temporaryZip = Join-Path $buildDir "$InputBackend.tmp.zip"
 $rootExe = Join-Path $root 'ShikiPad.exe'
 $hashFile = Join-Path $root 'SHA256SUMS.txt'
 
-function Assert-GeneratedDirectory([string]$Path) {
-    $fullPath = [System.IO.Path]::GetFullPath($Path)
-    $expectedRoot = [System.IO.Path]::GetFullPath($releaseDir).TrimEnd('\')
-    if (!$fullPath.StartsWith($expectedRoot + '\', [System.StringComparison]::OrdinalIgnoreCase)) {
-        throw "Refusing to clean a path outside the release directory: $fullPath"
-    }
-    foreach ($candidate in @($releaseDir, $fullPath)) {
-        if (Test-Path -LiteralPath $candidate) {
-            $item = Get-Item -LiteralPath $candidate -Force
-            if (($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) {
-                throw "Refusing to clean a linked release directory: $candidate"
-            }
+function Assert-NotLinked([string]$Path) {
+    if (Test-Path -LiteralPath $Path) {
+        $item = Get-Item -LiteralPath $Path -Force
+        if (($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) {
+            throw "Refusing to use a linked release directory: $Path"
         }
     }
+}
+
+function Assert-GeneratedDirectory([string]$Path) {
+    $fullPath = [System.IO.Path]::GetFullPath($Path)
+    $expectedRoot = [System.IO.Path]::GetFullPath($buildDir).TrimEnd('\')
+    if ([IO.Path]::GetDirectoryName($fullPath) -ne $expectedRoot) {
+        throw "Refusing to clean a path outside the staging directory: $fullPath"
+    }
+    Assert-NotLinked $releaseDir
+    Assert-NotLinked $buildDir
+    Assert-NotLinked $fullPath
+}
+
+[xml]$projectXml = Get-Content -LiteralPath $project -Raw
+$configuredVersion = $projectXml.SelectSingleNode('/Project/PropertyGroup/Version')
+if ($null -eq $configuredVersion -or $configuredVersion.InnerText -notmatch '^\d+\.\d+\.\d+$') {
+    throw 'ShikiPad.csproj must specify a three-part release version.'
+}
+$releaseVersion = $configuredVersion.InnerText
+$expectedFileVersion = "$releaseVersion.0"
+[xml]$manifestXml = Get-Content -LiteralPath (Join-Path $root 'assets\ShikiPad.manifest') -Raw
+$manifestIdentity = $manifestXml.DocumentElement.SelectSingleNode('*[local-name()="assemblyIdentity"]')
+if ($null -eq $manifestIdentity -or $manifestIdentity.GetAttribute('version') -ne $expectedFileVersion) {
+    throw "Application manifest version does not match $expectedFileVersion."
 }
 
 $gitStatus = @(& git -C $root status --porcelain --untracked-files=all)
@@ -78,7 +95,7 @@ if ($LASTEXITCODE -ne 0) {
 
 $publishedExe = Join-Path $publishDir 'ShikiPad.exe'
 $version = (Get-Item -LiteralPath $publishedExe).VersionInfo
-if ($version.FileVersion -ne '5.5.8.0' -or $version.ProductVersion -ne "5.5.8-classic-layout-$InputBackend") {
+if ($version.FileVersion -ne $expectedFileVersion -or $version.ProductVersion -ne "$releaseVersion-classic-layout-$InputBackend") {
     throw "Unexpected published version: $($version.FileVersion) / $($version.ProductVersion)."
 }
 
@@ -166,6 +183,6 @@ foreach ($path in @($publishDir, $packageDir)) {
 if ((Test-Path -LiteralPath $releaseDir) -and @(Get-ChildItem -LiteralPath $releaseDir -Force).Count -eq 0) {
     Remove-Item -LiteralPath $releaseDir -Force
 }
-Write-Host "ShikiPad 5.5.8 classic-layout $InputBackend package created: $zipPath"
+Write-Host "ShikiPad $releaseVersion classic-layout $InputBackend package created: $zipPath"
 Write-Host "ZIP SHA256: $zipHash"
 Write-Host "Upload this ZIP as a GitHub Release asset; do not commit it to the repository."
