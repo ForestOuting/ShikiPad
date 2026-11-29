@@ -77,7 +77,7 @@ if ($LASTEXITCODE -ne 0) {
 
 $publishedExe = Join-Path $publishDir 'ShikiPad.exe'
 $version = (Get-Item -LiteralPath $publishedExe).VersionInfo
-if ($version.FileVersion -ne '5.5.4.0' -or $version.ProductVersion -ne "5.5.4-classic-layout-$InputBackend") {
+if ($version.FileVersion -ne '5.5.5.0' -or $version.ProductVersion -ne "5.5.5-classic-layout-$InputBackend") {
     throw "Unexpected published version: $($version.FileVersion) / $($version.ProductVersion)."
 }
 
@@ -164,6 +164,6 @@ foreach ($path in @($publishDir, $packageDir)) {
 if ((Test-Path -LiteralPath $releaseDir) -and @(Get-ChildItem -LiteralPath $releaseDir -Force).Count -eq 0) {
     Remove-Item -LiteralPath $releaseDir -Force
 }
-Write-Host "ShikiPad 5.5.4 classic-layout $InputBackend package created: $zipPath"
+Write-Host "ShikiPad 5.5.5 classic-layout $InputBackend package created: $zipPath"
 Write-Host "ZIP SHA256: $zipHash"
 Write-Host "Upload this ZIP as a GitHub Release asset; do not commit it to the repository."

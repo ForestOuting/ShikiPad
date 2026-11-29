@@ -1328,10 +1328,10 @@ internal sealed class MapperForm : Form {
                         shortcut = TouchGestureShortcut.CloseWindow;
                         return true;
                     case TouchGestureDirection.Left:
-                        shortcut = TouchGestureShortcut.MoveWindowToLeftMonitor;
+                        shortcut = TouchGestureShortcut.CloseDesktop;
                         return true;
                     case TouchGestureDirection.Right:
-                        shortcut = TouchGestureShortcut.MoveWindowToRightMonitor;
+                        shortcut = TouchGestureShortcut.CreateDesktop;
                         return true;
                 }
             }
@@ -1386,13 +1386,13 @@ internal sealed class MapperForm : Form {
                 ReleaseTouchGestureModifiers();
                 _injector.KeyTapExact(PhysicalKey.ArrowRight, false, true, false, true);
                 break;
-            case TouchGestureShortcut.MoveWindowToLeftMonitor:
+            case TouchGestureShortcut.CloseDesktop:
                 ReleaseTouchGestureModifiers();
-                _injector.KeyTapExact(PhysicalKey.ArrowLeft, true, false, false, true);
+                _injector.KeyTapExact(PhysicalKey.F4, false, true, false, true);
                 break;
-            case TouchGestureShortcut.MoveWindowToRightMonitor:
+            case TouchGestureShortcut.CreateDesktop:
                 ReleaseTouchGestureModifiers();
-                _injector.KeyTapExact(PhysicalKey.ArrowRight, true, false, false, true);
+                _injector.KeyTapExact(PhysicalKey.D, false, true, false, true);
                 break;
             case TouchGestureShortcut.Screenshot:
                 ReleaseTouchGestureModifiers();
@@ -2623,8 +2623,8 @@ internal sealed class MapperForm : Form {
         NextAltTabWindow,
         PreviousDesktop,
         NextDesktop,
-        MoveWindowToLeftMonitor,
-        MoveWindowToRightMonitor,
+        CloseDesktop,
+        CreateDesktop,
         Screenshot,
         RestoreMinimizedWindows,
         CloseWindow,

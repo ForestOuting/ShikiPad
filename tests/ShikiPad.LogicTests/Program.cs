@@ -11,6 +11,7 @@ static class Program {
         Type directionType = RequiredType(assembly, "MapperForm+TouchGestureDirection");
 
         VerifyMappings(mapper, sideType, directionType);
+        VerifyDesktopGestureOutput(mapper, sideType, directionType);
         VerifyStartZoneResolution(assembly, mapper, sideType, directionType);
         VerifyRepeatStepSettlement(assembly, mapper, directionType);
         VerifyTwoFingerContinuationKeepsStaticFinger(assembly, mapper);
@@ -462,8 +463,8 @@ static class Program {
             (2, "Left", "Down", "NextTab", "Timed"),
             (2, "Left", "Left", "BackNavigation", "Timed"),
             (2, "Left", "Right", "ForwardNavigation", "Timed"),
-            (2, "Right", "Right", "MoveWindowToRightMonitor", "None"),
-            (2, "Right", "Left", "MoveWindowToLeftMonitor", "None"),
+            (2, "Right", "Right", "CreateDesktop", "None"),
+            (2, "Right", "Left", "CloseDesktop", "None"),
             (2, "Right", "Up", "Screenshot", "None"),
             (2, "Right", "Down", "CloseWindow", "None")
         };
@@ -480,6 +481,29 @@ static class Program {
             Equal(test.Shortcut, args[3].ToString(), $"shortcut {test.Fingers}/{test.Side}/{test.Direction}");
             Equal(test.Repeat, repeatFor.Invoke(null, new[] { args[3] }).ToString(), $"repeat {test.Shortcut}");
         }
+    }
+
+    private static void VerifyDesktopGestureOutput(Type mapper, Type sideType, Type directionType) {
+        MethodInfo resolve = RequiredMethod(mapper, "TryResolveTouchGestureShortcut");
+        MethodInfo trigger = mapper.GetMethod("TriggerTouchGestureShortcut", BindingFlags.NonPublic | BindingFlags.Instance);
+        var events = new List<InputInjector.INPUT>();
+        var injector = new InputInjector(input => { events.Add(input); return true; });
+        object instance = RuntimeHelpers.GetUninitializedObject(mapper);
+        mapper.GetField("_injector", BindingFlags.NonPublic | BindingFlags.Instance).SetValue(instance, injector);
+
+        foreach (var test in new[] { (Direction: "Right", Key: PhysicalKey.D), (Direction: "Left", Key: PhysicalKey.F4) }) {
+            object[] args = { 2, Enum.Parse(sideType, "Right"), Enum.Parse(directionType, test.Direction), null };
+            Equal(true, resolve.Invoke(null, args), "desktop gesture resolves " + test.Direction);
+            trigger.Invoke(instance, new[] { args[3] });
+            var actual = events.Select(input => (input.type, input.ki.wScan, input.ki.dwFlags)).ToArray();
+            events.Clear();
+            injector.KeyTapExact(test.Key, false, true, false, true);
+            Equal(true, actual.SequenceEqual(events.Select(input => (input.type, input.ki.wScan, input.ki.dwFlags))),
+                "two-finger right-zone " + test.Direction + " emits exactly Win+Ctrl+" + test.Key);
+            events.Clear();
+        }
+        injector.ReleaseAll();
+        Equal(0, events.Count, "desktop shortcuts leave no modifier or action key held");
     }
 
     private static void VerifyStartZoneResolution(Assembly assembly, Type mapper, Type sideType, Type directionType) {
