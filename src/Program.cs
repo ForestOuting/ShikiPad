@@ -89,7 +89,7 @@ internal static class Program {
         WriteManualGradientLine(width, panelWidth, pad + "Caps/Fn     1..0/-/= -> F1..F12; 字母 -> 大写", blockWidth);
         
         Console.WriteLine();
-        WriteEmbossedCenteredText(width, panelWidth, "Enter 主界面   |   Esc 关闭软件", SeasonGlowStops(), false);
+        WriteEmbossedCenteredText(width, panelWidth, "Enter 主界面   |   F8 输入诊断   |   Esc 关闭软件", SeasonGlowStops(), false);
         Console.WriteLine("\x1b[0m");
     }
 
@@ -179,7 +179,7 @@ internal static class Program {
         WriteExtrudedLogo(width, BuildShikiPadBlockLogo(), SeasonFlowStops());
         WriteEmbossedCenteredText(width, panelWidth, "手 柄 键 鼠 映 射", SeasonGlowStops(), true);
         Console.WriteLine();
-        WriteEmbossedCenteredText(width, panelWidth, "Enter 映射说明   |   Esc 关闭软件", SeasonGlowStops(), false);
+        WriteEmbossedCenteredText(width, panelWidth, "Enter 映射说明   |   F8 输入诊断   |   Esc 关闭软件", SeasonGlowStops(), false);
         Console.WriteLine("\x1b[0m");
     }
 

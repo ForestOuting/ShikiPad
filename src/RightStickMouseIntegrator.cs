@@ -17,20 +17,68 @@ internal sealed class RightStickMouseIntegrator {
     }
 
     public bool TryUpdate(double x, double y, double deltaSec, Config config, out int dx, out int dy) {
+        InputDiagnostics.OutputContext context = InputDiagnostics.CaptureOutput();
+        bool recording = context.Recording != null;
+        PointerDiagnosticSample diagnostic = default;
+        if (recording) {
+            diagnostic.DeltaSeconds = deltaSec;
+            diagnostic.RawX = x;
+            diagnostic.RawY = y;
+            diagnostic.AccumulatedXBefore = _accumX;
+            diagnostic.AccumulatedYBefore = _accumY;
+        }
+        bool moved = TryUpdateCore(x, y, deltaSec, config, recording, ref diagnostic, out dx, out dy);
+        if (recording) {
+            diagnostic.AccumulatedXAfter = _accumX;
+            diagnostic.AccumulatedYAfter = _accumY;
+            diagnostic.Dx = dx;
+            diagnostic.Dy = dy;
+            InputDiagnostics.RecordPointerStep(context, diagnostic);
+        }
+        return moved;
+    }
+
+    internal void ResetForFreeze(double x, double y, double deltaSec) {
+        InputDiagnostics.OutputContext context = InputDiagnostics.CaptureOutput();
+        bool recording = context.Recording != null;
+        PointerDiagnosticSample diagnostic = default;
+        if (recording) {
+            diagnostic.DeltaSeconds = deltaSec;
+            diagnostic.RawX = x;
+            diagnostic.RawY = y;
+            diagnostic.RawRadius = Math.Sqrt(x * x + y * y);
+            diagnostic.AccumulatedXBefore = _accumX;
+            diagnostic.AccumulatedYBefore = _accumY;
+            diagnostic.Decision = "r3-freeze";
+        }
+        Reset();
+        if (recording) InputDiagnostics.RecordPointerStep(context, diagnostic);
+    }
+
+    private bool TryUpdateCore(double x, double y, double deltaSec, Config config, bool recording,
+        ref PointerDiagnosticSample diagnostic, out int dx, out int dy) {
         dx = 0;
         dy = 0;
 
         double rawRadius = Math.Sqrt(x * x + y * y);
+        if (recording) diagnostic.RawRadius = rawRadius;
         if (rawRadius <= config.RightStickDeadzone) {
             Reset();
+            if (recording) diagnostic.Decision = "raw-deadzone";
             return false;
         }
 
         SmoothInput(ref x, ref y, deltaSec, config.RightStickSmoothingMs);
         double actualRadius = Math.Sqrt(x * x + y * y);
         double radius = Clamp(actualRadius, 0.0, 1.0);
+        if (recording) {
+            diagnostic.SmoothedX = x;
+            diagnostic.SmoothedY = y;
+            diagnostic.SmoothedRadius = actualRadius;
+        }
         if (radius <= config.RightStickDeadzone) {
             Reset();
+            if (recording) diagnostic.Decision = "smoothed-deadzone";
             return false;
         }
 
@@ -41,12 +89,21 @@ internal sealed class RightStickMouseIntegrator {
         double speed = config.MouseMaxSpeed * deltaSec * 120.0 * config.MouseSensitivity;
         double rawDx = dirX * powerRatio * speed;
         double rawDy = dirY * powerRatio * speed;
-        if (Math.Abs(rawDx) + Math.Abs(rawDy) < 0.000001) return false;
+        if (recording) {
+            diagnostic.NormalizedRadius = normalizedRadius;
+            diagnostic.CurveRatio = powerRatio;
+            diagnostic.SpeedScale = speed;
+        }
+        if (Math.Abs(rawDx) + Math.Abs(rawDy) < 0.000001) {
+            if (recording) diagnostic.Decision = "below-minimum-delta";
+            return false;
+        }
 
         _accumX += rawDx;
         _accumY += rawDy;
         dx = TakeRoundedMouseDelta(ref _accumX);
         dy = TakeRoundedMouseDelta(ref _accumY);
+        if (recording) diagnostic.Decision = dx != 0 || dy != 0 ? "move" : "accumulating";
         return dx != 0 || dy != 0;
     }
 

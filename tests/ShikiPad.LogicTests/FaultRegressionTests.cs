@@ -9,6 +9,7 @@ internal static class FaultRegressionTests {
         VerifyHidCancellationAndBufferReuse();
         VerifyHidDisconnect();
         VerifyHidNormalization();
+        VerifyHidReportFreshness();
     }
 
     private static void VerifyPartialShortcutCleanup() {
@@ -90,10 +91,19 @@ internal static class FaultRegressionTests {
                 Wait(() => controller.State.Cross, "full report is published");
                 var shortReport = new byte[] { 1, 0, 255, 127, 128, 0x48, 0, 0, 64, 128 };
                 stream.Reports.Writer.TryWrite(shortReport);
-                Wait(() => controller.State.Circle, "short report is parsed using its actual length");
+                Wait(() => !controller.State.Connected, "a short USB report is rejected immediately instead of selecting a compact layout");
                 var snapshot = controller.State;
-                Check(!snapshot.Cross && snapshot.LX == -1.0 && snapshot.LY == 1.0, "previous buffer contents do not leak into the next report");
-                Check(Math.Abs(snapshot.L2 - 64.0 / 255.0) < 1e-12, "trigger normalization remains unchanged");
+                Check(!snapshot.Cross && !snapshot.Circle && !snapshot.Up && !snapshot.L3 && snapshot.LX == 0 && snapshot.LY == 0 && snapshot.L2 == 0,
+                    "a rejected report publishes only neutral input and cannot reuse the previous buffer or compact offsets");
+                var recoveredReport = NeutralReport();
+                recoveredReport[1] = 0; recoveredReport[2] = 255;
+                recoveredReport[5] = 64; recoveredReport[8] = 0x48;
+                stream.Reports.Writer.TryWrite(recoveredReport);
+                Wait(() => controller.State.Connected && controller.State.Circle, "a complete USB report recovers on the same reader after invalid input");
+                snapshot = controller.State;
+                Check(!snapshot.Cross && snapshot.LX == -1.0 && snapshot.LY == 1.0, "the recovered state uses only the new complete report");
+                Check(Math.Abs(snapshot.L2 - 64.0 / 255.0) < 1e-12, "complete-report trigger normalization remains unchanged");
+                Check(stream.ReadBufferLengths.All(length => length == 64), "every device read requests exactly one 64-byte USB report");
             } finally {
                 controller.Stop();
                 controller.Stop();
@@ -145,6 +155,87 @@ internal static class FaultRegressionTests {
         Check(!DirectHidController.TryParseDualSenseReportSpan(report.AsSpan(0, 7), out state), "short report is rejected without reading outside its slice");
     }
 
+    private static void VerifyHidReportFreshness() {
+        var stream = new ReportStream();
+        var controller = new DirectHidController(() => stream);
+        controller.Start();
+        try {
+            var displaced = NeutralReport();
+            displaced[3] = 255;
+            stream.Reports.Writer.TryWrite(displaced);
+            Wait(() => controller.State.Connected && controller.State.RX == 1,
+                "a fresh displaced stick report is published");
+            var snapshot = controller.State;
+            Check(snapshot.ReportReceivedTicks > 0 && snapshot.ReportSequence > 0,
+                "reader states include monotonic freshness and sequence metadata");
+            Check(snapshot.RawRX == 255 && snapshot.RawRY == 128 && snapshot.RawLX == 128 && snapshot.RawLY == 128,
+                "diagnostic raw axes come from the same accepted USB report");
+            Check(ReferenceEquals(snapshot, controller.GetCurrentState(snapshot.ReportReceivedTicks + DirectHidController.ReportTimeoutTicks - 1)),
+                "freshness does not delay or alter a report before the timeout boundary");
+            var expired = controller.GetCurrentState(snapshot.ReportReceivedTicks + DirectHidController.ReportTimeoutTicks);
+            Check(!expired.Connected && expired.RX == 0 && expired.RY == 0 && !expired.L3 && !expired.R3,
+                "at the timeout boundary a stalled report supplies neutral disconnected state");
+            Check(ReferenceEquals(snapshot, controller.State),
+                "expiry checks never overwrite concurrently published reader state");
+            var pointer = new RightStickMouseIntegrator();
+            var config = new Config();
+            Check(pointer.TryUpdate(snapshot.RX, snapshot.RY, .001, config, out _, out _),
+                "the setup can produce real pointer movement");
+            Check(!pointer.TryUpdate(expired.RX, expired.RY, .001, config, out int dx, out int dy) && dx == 0 && dy == 0,
+                "expired displaced input cannot continue pointer integration");
+
+            // No new report is queued. A pending read is left untouched; the
+            // mapper's timestamp lookup is sufficient to reject its old value.
+            Wait(() => stream.PendingReads == 1, "the stream is waiting for a new report");
+            Check(stream.DisposeCount == 0 && stream.PendingReads == 1,
+                "freshness checks neither cancel nor reopen an active HID read");
+            stream.Reports.Writer.TryWrite(new byte[] { 0x01, 0xff, 0xff });
+            Wait(() => !controller.State.Connected,
+                "an invalid report immediately invalidates the preceding displaced state");
+            Check(controller.GetCurrentState(System.Diagnostics.Stopwatch.GetTimestamp()).RX == 0,
+                "invalid input never falls back to the old stick value");
+            var invalidated = controller.GetCurrentState(System.Diagnostics.Stopwatch.GetTimestamp());
+            for (int tick = 0; tick < 5000; tick++)
+                Check(!pointer.TryUpdate(invalidated.RX, invalidated.RY, .001, config, out dx, out dy) && dx == 0 && dy == 0,
+                    "a rejected report immediately stops pointer integration without replaying the last displaced report");
+
+            var compactTrap = NeutralReport().AsSpan(0, 10).ToArray();
+            compactTrap[6] = 0x40; // A valid analog R2 byte would be misread as L3 by the former compact fallback.
+            Wait(() => stream.PendingReads == 1, "the existing reader awaits the incomplete report");
+            int readsBeforeCompactTrap = stream.ReadBufferLengths.Count;
+            stream.Reports.Writer.TryWrite(compactTrap);
+            Wait(() => stream.ReadBufferLengths.Count > readsBeforeCompactTrap && stream.PendingReads == 1,
+                "the malformed report is consumed and the existing reader awaits its next report");
+            invalidated = controller.State;
+            Check(!invalidated.Connected && !invalidated.Up && !invalidated.L3 && invalidated.RX == 0 && invalidated.RY == 0,
+                "an incomplete report cannot synthesize D-pad up or L3 from analog/compact byte positions");
+
+            stream.Reports.Writer.TryWrite(NeutralReport());
+            Wait(() => controller.State.Connected && controller.State.ReportSequence > snapshot.ReportSequence,
+                "fresh valid input resumes on the existing read stream after invalid input");
+            var recovered = controller.State;
+            Check(ReferenceEquals(recovered, controller.GetCurrentState(recovered.ReportReceivedTicks)) &&
+                Math.Sqrt(recovered.RX * recovered.RX + recovered.RY * recovered.RY) < config.RightStickDeadzone,
+                "a recovered center sample is fresh and inside the deadzone");
+            var oldExpiryTime = snapshot.ReportReceivedTicks + DirectHidController.ReportTimeoutTicks;
+            Check(controller.GetCurrentState(oldExpiryTime).ReportSequence == recovered.ReportSequence,
+                "an old expiry calculation cannot erase a newer report");
+        } finally {
+            controller.Stop();
+            Check(stream.DisposeCount == 1 && stream.PendingReads == 0 && !stream.DisposedWhileReading,
+                "expiry and invalid-report handling preserve read cancellation before owner disposal");
+            Check(!controller.GetCurrentState(System.Diagnostics.Stopwatch.GetTimestamp()).Connected,
+                "stopping clears the reader state");
+            stream.ReadStarted.Dispose();
+        }
+
+        var offline = new DirectHidController(() => throw new Exception("Offline state test must not open HID."));
+        var synthetic = new ControllerState { Connected = true, RX = .25 };
+        offline.State = synthetic;
+        Check(ReferenceEquals(synthetic, offline.GetCurrentState(long.MaxValue)),
+            "untimestamped offline states remain usable without opening a reader");
+    }
+
     private static byte[] NeutralReport() {
         var report = new byte[64];
         report[0] = 1;
@@ -180,12 +271,14 @@ internal static class FaultRegressionTests {
         internal int DisposeCount;
         internal int PendingReads;
         internal bool DisposedWhileReading;
+        internal readonly ConcurrentQueue<int> ReadBufferLengths = new();
         public override bool CanRead => true;
         public override bool CanSeek => false;
         public override bool CanWrite => false;
         public override long Length => throw new NotSupportedException();
         public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
         public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default) {
+            ReadBufferLengths.Enqueue(buffer.Length);
             Interlocked.Increment(ref PendingReads);
             ReadStarted.Set();
             try {

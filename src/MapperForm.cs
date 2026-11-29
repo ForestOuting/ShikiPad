@@ -104,6 +104,14 @@ internal sealed class MapperForm : Form {
                                     _manualVisible = true;
                                 }
                             }
+                        } else if (key.Key == ConsoleKey.F8) {
+                            lock (_consolePageLock) {
+                                try {
+                                    Console.WriteLine(InputDiagnostics.Toggle(_config));
+                                } catch (Exception ex) {
+                                    Console.Error.WriteLine("[warn] 输入诊断无法开始或停止：" + ex.Message);
+                                }
+                            }
                         } else if (key.Key == ConsoleKey.Escape) {
                             CloseFromConsoleThread();
                             break;
@@ -174,6 +182,7 @@ internal sealed class MapperForm : Form {
         }
 
         base.OnFormClosing(e);
+        InputDiagnostics.StopAsync().Wait(1000);
     }
 
     private bool _prevL1, _prevR1;
@@ -216,7 +225,7 @@ internal sealed class MapperForm : Form {
     }
 
     private void OnTick() {
-        ControllerState s = _hid.State;
+        ControllerState s = _hid.GetCurrentState(Stopwatch.GetTimestamp());
         double now = NowMs();
         double deltaSec = Clamp((now - _lastTickMs) / 1000.0, 0.0, MaxMouseFrameSeconds);
         _lastTickMs = now;
@@ -231,7 +240,11 @@ internal sealed class MapperForm : Form {
         _prevL1 = s.L1;
         _prevR1 = s.R1;
 
+        // Bind cleanup caused by this report (including disabling mapping) to
+        // the same snapshot as the ordinary outputs that follow it.
+        InputDiagnostics.ObserveFrame(s, _enabled);
         UpdateEmergency(s, now);
+        InputDiagnostics.ObserveFrame(s, _enabled);
         if (!s.Connected || !_enabled) {
             if (!s.Connected) _printedConnectedGuide = false;
             if (!_runtimeReleased) {
@@ -2389,7 +2402,7 @@ internal sealed class MapperForm : Form {
         ix = 0;
         iy = 0;
         if (now < _mouseFreezeUntilMs) {
-            _rightStickMouse.Reset();
+            _rightStickMouse.ResetForFreeze(s.RX, s.RY, deltaSec);
             return;
         }
         if (_rightStickMouse.TryUpdate(s.RX, s.RY, deltaSec, _config, out ix, out iy)) {

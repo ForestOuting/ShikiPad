@@ -1,4 +1,5 @@
 using System;
+using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Runtime.InteropServices;
@@ -10,9 +11,16 @@ internal sealed class DirectHidController {
     private const ushort DualSenseProductId = 0x0CE6;
     private const ushort DualSenseEdgeProductId = 0x0DF2;
     private const int HidpStatusSuccess = 0x110000;
+    internal const int UsbInputReportLength = 64;
     private const int TouchpadMaxX = 1919;
     private const int TouchpadMaxY = 1079;
     private const int TouchpadEdgeTolerance = 128;
+    // USB input normally arrives far more often. A stalled read must not keep
+    // replaying its last stick direction indefinitely; this is a failsafe,
+    // not an additional filtering delay on fresh reports.
+    internal const int ReportTimeoutMilliseconds = 250;
+    internal static readonly long ReportTimeoutTicks = Stopwatch.Frequency * ReportTimeoutMilliseconds / 1000;
+    private static readonly ControllerState DisconnectedState = new ControllerState();
 
     public volatile ControllerState State = new ControllerState();
 
@@ -21,7 +29,9 @@ internal sealed class DirectHidController {
     private readonly Func<Stream> _openDevice;
     private CancellationTokenSource _stopSignal;
     private string _deviceName = "DualSense";
+    private string _inputDevicePath;
     private long _lastHidErrorLogMs = -10000;
+    private long _reportSequence;
 
     public DirectHidController() : this(null) { }
 
@@ -32,6 +42,17 @@ internal sealed class DirectHidController {
 
     public string DisplayName {
         get { return _deviceName; }
+    }
+
+    internal ControllerState GetCurrentState(long nowTicks) {
+        ControllerState snapshot = State;
+        // Untimestamped states are used only by deterministic/offline callers.
+        // Every state published by the actual reader has a monotonic timestamp.
+        if (snapshot.Connected && snapshot.ReportReceivedTicks > 0 &&
+            nowTicks - snapshot.ReportReceivedTicks >= ReportTimeoutTicks) {
+            return DisconnectedState;
+        }
+        return snapshot;
     }
 
     public void Start() {
@@ -68,11 +89,12 @@ internal sealed class DirectHidController {
     }
 
     private void Loop(CancellationToken cancellationToken) {
-        byte[] buffer = new byte[1024];
+        byte[] buffer = new byte[UsbInputReportLength];
         while (!cancellationToken.IsCancellationRequested) {
             try {
                 // Only this thread owns/disposes the stream. ReadAsync cancels the
                 // outstanding OS read before disposal, without closing a shared handle.
+                _inputDevicePath = null;
                 using (Stream device = _openDevice()) {
                     if (device != null) {
                         while (!cancellationToken.IsCancellationRequested) {
@@ -141,6 +163,7 @@ internal sealed class DirectHidController {
                         // Disable FileStream buffering: one completed read remains one HID report.
                         FileStream device = new FileStream(safeHandle, FileAccess.Read, 1, true);
                         _deviceName = ProductName(attrs.ProductID);
+                        _inputDevicePath = devicePath;
                         keepHandle = true;
                         return device;
                     } finally {
@@ -175,7 +198,8 @@ internal sealed class DirectHidController {
             NativeMethods.HIDP_CAPS caps;
             if (NativeMethods.HidP_GetCaps(preparsedData, out caps) != HidpStatusSuccess) return false;
             if (caps.UsagePage != 1 || (caps.Usage != 4 && caps.Usage != 5)) return false;
-            return true;
+            // This reader supports the USB collection's fixed-size reports only.
+            return caps.InputReportByteLength == UsbInputReportLength;
         } finally {
             NativeMethods.HidD_FreePreparsedData(preparsedData);
         }
@@ -189,9 +213,17 @@ internal sealed class DirectHidController {
     private bool ParseReport(ReadOnlySpan<byte> r) {
         ControllerState s;
         if (!TryParseDualSenseReportSpan(r, out s)) {
+            // Rejecting the report must also invalidate the old input. Leaving
+            // State intact here would continue moving from its previous value.
+            State = DisconnectedState;
+            InputDiagnostics.RecordInvalidReport(r, _inputDevicePath);
             LogHidError("忽略了无法解析的 DualSense HID 报告（长度 " + r.Length + "）。");
             return false;
         }
+        s.ReportReceivedTicks = Stopwatch.GetTimestamp();
+        s.ReportSequence = Interlocked.Increment(ref _reportSequence);
+        s.InputDevicePath = _inputDevicePath;
+        InputDiagnostics.RecordReport(s, r);
         State = s;
         return true;
     }
@@ -209,38 +241,25 @@ internal sealed class DirectHidController {
 
     internal static bool TryParseDualSenseReportSpan(ReadOnlySpan<byte> r, out ControllerState s) {
         s = null;
-        if (r.Length < 8) return false;
-
-        if (r[0] == 0x01) {
-            if (r.Length >= 64) return TryParseDualSenseFullReport(r, 1, out s);
-            return TryParseDualSenseSimpleReport(r, out s);
-        }
-
-        return false;
+        // The project supports wired USB DualSense only. Report ID 0x01 also
+        // exists in Bluetooth compact mode with different button offsets; a
+        // short or padded report must not silently select another layout.
+        if (r.Length != UsbInputReportLength || r[0] != 0x01) return false;
+        return TryParseDualSenseFullReport(r, out s);
     }
 
-    private static bool TryParseDualSenseSimpleReport(ReadOnlySpan<byte> r, out ControllerState s) {
-        s = null;
-        if (r.Length < 8) return false;
-
-        s = new ControllerState { Connected = true };
-        s.LX = Axis(r[1]);
-        s.LY = Axis(r[2]);
-        s.RX = Axis(r[3]);
-        s.RY = Axis(r[4]);
-
-        FillDpadAndFace(s, r[5]);
-        s.L2 = r.Length > 8 ? Trigger(r[8]) : 0.0;
-        s.R2 = r.Length > 9 ? Trigger(r[9]) : 0.0;
-        FillShoulderAndSystemButtons(s, r[6], r[7]);
-        return true;
-    }
-
-    private static bool TryParseDualSenseFullReport(ReadOnlySpan<byte> r, int offset, out ControllerState s) {
-        s = null;
-        if (offset < 0 || r.Length <= offset + 9) return false;
-
-        s = new ControllerState { Connected = true };
+    private static bool TryParseDualSenseFullReport(ReadOnlySpan<byte> r, out ControllerState s) {
+        const int offset = 1;
+        s = new ControllerState {
+            Connected = true,
+            InputReportLength = r.Length,
+            InputReportId = r[0],
+            HardwareSequence = r[7],
+            RawLX = r[1], RawLY = r[2], RawRX = r[3], RawRY = r[4],
+            RawL2 = r[5], RawR2 = r[6],
+            RawButtons0 = r[8], RawButtons1 = r[9],
+            RawButtons2 = r[10], RawButtons3 = r[11]
+        };
         s.LX = Axis(r[offset + 0]);
         s.LY = Axis(r[offset + 1]);
         s.RX = Axis(r[offset + 2]);
@@ -251,9 +270,9 @@ internal sealed class DirectHidController {
         FillDpadAndFace(s, r[offset + 7]);
         FillShoulderAndSystemButtons(s, r[offset + 8], r[offset + 9]);
 
-        if (!TryParseTouchPoints(s, r, offset + 32)) {
-            TryParseTouchPoints(s, r, offset + 31);
-        }
+        // USB has one documented touch layout. An invalid contact must not
+        // make sensor/adjacent bytes become a second guessed touch report.
+        TryParseTouchPoints(s, r, offset + 32);
         return true;
     }
 

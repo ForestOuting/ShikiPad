@@ -394,7 +394,7 @@ internal sealed class InputInjector {
             bool onlyPermissionFailures = true;
 #endif
             foreach (var input in inputs) {
-                bool sent = _sendInput(input) || _sendInput(input);
+                bool sent = SendAttempt(input, 1) || SendAttempt(input, 2);
                 if (!sent) {
 #if !INTERCEPTION
                     onlyPermissionFailures &= _permissionBlocked?.Invoke() == true;
@@ -414,6 +414,21 @@ internal sealed class InputInjector {
 #endif
                 throw new InvalidOperationException(BackendName + " 发送失败（" + failedStrokeType + "，来源 " + CurrentSource + "，动作 " + actionType + "，原因 " + CurrentReason + "）。");
             }
+        }
+    }
+
+    private bool SendAttempt(INPUT input, int attempt) {
+        if (!InputDiagnostics.IsActive) return _sendInput(input);
+        InputDiagnostics.OutputContext context = InputDiagnostics.CaptureOutput();
+        string source = CurrentSource;
+        bool accepted = false;
+        bool completed = false;
+        try {
+            accepted = _sendInput(input);
+            completed = true;
+            return accepted;
+        } finally {
+            InputDiagnostics.RecordOutput(context, input, source, accepted, completed, attempt);
         }
     }
 

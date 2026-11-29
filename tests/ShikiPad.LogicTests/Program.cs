@@ -17,6 +17,7 @@ static class Program {
         VerifyTwoFingerContinuationKeepsStaticFinger(assembly, mapper);
         VerifyTouchpadClicks(assembly, mapper);
         VerifyHidReportParsing(assembly);
+        HidReportValidationRegressionTests.Run();
         VerifyModifierActionWindow(assembly, mapper);
         VerifyCapsFnTranslation(assembly, mapper);
         VerifyLeftStickSectors(mapper);
@@ -25,6 +26,8 @@ static class Program {
         VerifyRightStickDeadzone(assembly);
         VerifyConfigurationGuards(assembly);
         VerifyPureBaseAndLayerSelection(assembly, mapper);
+        IdleInputRegressionTests.Run();
+        InputDiagnosticsRegressionTests.Run();
         FaultRegressionTests.Run();
         SendInputRegressionTests.Run();
         TypingLayoutRegressionTests.Run();
@@ -348,7 +351,7 @@ static class Program {
         Type configType = RequiredType(assembly, "Config");
         object config = Activator.CreateInstance(configType);
         FieldInfo deadzone = configType.GetField("RightStickDeadzone");
-        Equal(0.03, deadzone.GetValue(config), "right-stick default deadzone is 3%");
+        Equal(0.05, deadzone.GetValue(config), "right-stick default deadzone is 5%");
         Type pointerType = RequiredType(assembly, "RightStickMouseIntegrator");
         MethodInfo update = pointerType.GetMethod("TryUpdate");
 
@@ -372,30 +375,31 @@ static class Program {
             return total;
         }
 
-        foreach (var position in new[] { (0.0, 0.0), (0.02, 0.02), (0.03, 0.0), (-0.03, 0.0), (0.0, 0.03), (0.0, -0.03) }) {
+        foreach (var position in new[] { (0.0, 0.0), (0.02, 0.02), (0.05, 0.0), (-0.05, 0.0), (0.0, 0.05), (0.0, -0.05),
+            (0.03, 0.04), (-0.03, 0.04), (0.03, -0.04), (-0.03, -0.04) }) {
             object pointer = Activator.CreateInstance(pointerType);
             for (int tick = 0; tick < 1000; tick++) {
-                Equal((0, 0), Step(pointer, position.Item1, position.Item2), "inside or on the 3% radial boundary never accumulates drift");
+                Equal((0, 0), Step(pointer, position.Item1, position.Item2), "inside or on the 5% radial boundary never accumulates drift");
             }
         }
 
-        int previousDistance = DistanceOverOneSecond(0.0301);
-        Equal(0, previousDistance, "just crossing the deadzone starts near zero instead of jumping to the raw 3% speed");
-        foreach (double radius in new[] { 0.04, 0.1, 0.5, 1.0 }) {
+        int previousDistance = DistanceOverOneSecond(0.0501);
+        Equal(0, previousDistance, "just crossing the deadzone starts near zero instead of jumping to the raw 5% speed");
+        foreach (double radius in new[] { 0.06, 0.1, 0.5, 1.0 }) {
             int distance = DistanceOverOneSecond(radius);
             Equal(true, distance > previousDistance, "larger stick deflections progressively increase pointer speed");
             previousDistance = distance;
         }
-        deadzone.SetValue(config, 0.015);
-        Equal(previousDistance, DistanceOverOneSecond(1.0), "increasing the deadzone preserves full-stick speed");
         deadzone.SetValue(config, 0.03);
+        Equal(previousDistance, DistanceOverOneSecond(1.0), "the 5% deadzone preserves the old 3% full-stick speed");
+        deadzone.SetValue(config, 0.05);
 
         object residualPointer = Activator.CreateInstance(pointerType);
         Equal((0, 0), Step(residualPointer, 1.0, 0.0, 0.0001), "a short full-stick sample leaves only a subpixel remainder");
         Equal(true, Step(residualPointer, 1.0, 0.0, 0.0001).X > 0, "two such samples accumulate into visible movement");
         residualPointer = Activator.CreateInstance(pointerType);
         Equal((0, 0), Step(residualPointer, 1.0, 0.0, 0.0001), "prime a fresh subpixel remainder before returning to center");
-        Equal((0, 0), Step(residualPointer, 0.03, 0.0), "returning to the boundary immediately stops movement");
+        Equal((0, 0), Step(residualPointer, 0.05, 0.0), "returning to the boundary immediately stops movement");
         Equal((0, 0), Step(residualPointer, 1.0, 0.0, 0.0001), "returning to the deadzone clears the old subpixel remainder");
     }
 

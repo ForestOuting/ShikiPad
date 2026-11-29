@@ -4,7 +4,7 @@ internal sealed class Config {
     public bool Enabled = true;
     public double MouseSensitivity = 1.5;
     public double MouseMaxSpeed = 20.0;
-    public double RightStickDeadzone = 0.03;
+    public double RightStickDeadzone = 0.05;
     public string RightStickCurve = "power";
     public double RightStickCurveExponent = 3.0;
     public double RightStickLowSpeedAssist = 0.05;

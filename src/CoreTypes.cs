@@ -82,6 +82,13 @@ internal enum StickDirection {
 }
 
 internal sealed class ControllerState {
+    internal long ReportReceivedTicks;
+    internal long ReportSequence;
+    internal int InputReportLength;
+    internal byte InputReportId, HardwareSequence;
+    internal byte RawLX, RawLY, RawRX, RawRY;
+    internal byte RawL2, RawR2, RawButtons0, RawButtons1, RawButtons2, RawButtons3;
+    internal string InputDevicePath;
     public bool Connected;
     public double LX, LY, RX, RY, L2, R2;
     public bool Up, Right, Down, Left, Square, Triangle, Cross, Circle;
