@@ -85,7 +85,6 @@ internal sealed class MapperForm : Form {
 
         _lastTickMs = NowMs();
         _pollRunning = true;
-        NativeMethods.timeBeginPeriod(1);
         _pollThread = new Thread(PollLoop);
         _pollThread.IsBackground = true;
         _pollThread.Priority = ThreadPriority.AboveNormal;
@@ -141,28 +140,19 @@ internal sealed class MapperForm : Form {
     }
 
     private void PollLoop() {
-        double nextTick = _clock.Elapsed.TotalMilliseconds;
-        while (_pollRunning) {
-            RunTickSafely();
-            
-            double now = _clock.Elapsed.TotalMilliseconds;
-            if (nextTick < now) {
-                nextTick = now;
-            }
-            nextTick += PollIntervalMs;
-            
+        Func<bool> keepRunning = () => _pollRunning;
+        // Only this thread waits on the scheduler, so it alone disposes it.
+        using (PollScheduler scheduler = new PollScheduler(NowMs)) {
+            double nextTick = NowMs();
             while (_pollRunning) {
-                now = _clock.Elapsed.TotalMilliseconds;
-                double diff = nextTick - now;
-                if (diff <= 0) break;
-                
-                if (diff > 2.0) {
-                    Thread.Sleep(1);
-                } else if (diff > 0.1) {
-                    Thread.Sleep(0);
-                } else {
-                    Thread.SpinWait(10);
+                RunTickSafely();
+
+                double now = NowMs();
+                if (nextTick < now) {
+                    nextTick = now;
                 }
+                nextTick += PollIntervalMs;
+                scheduler.WaitUntil(nextTick, keepRunning);
             }
         }
     }
@@ -174,7 +164,6 @@ internal sealed class MapperForm : Form {
         if (_pollThread != null) {
             _pollThread.Join(500);
         }
-        NativeMethods.timeEndPeriod(1);
         _hid.Stop();
         try {
             ReleaseRuntimeHolds();

@@ -1,5 +1,6 @@
 using System;
 using System.Runtime.InteropServices;
+using Microsoft.Win32.SafeHandles;
 
 internal static class NativeMethods {
         [DllImport("hid.dll", SetLastError = true)] public static extern void HidD_GetHidGuid(out Guid hidGuid);
@@ -16,6 +17,9 @@ internal static class NativeMethods {
         [DllImport("hid.dll", SetLastError = true)] public static extern int HidP_GetCaps(IntPtr PreparsedData, out HIDP_CAPS Capabilities);
         [DllImport("winmm.dll")] public static extern uint timeBeginPeriod(uint uMilliseconds);
         [DllImport("winmm.dll")] public static extern uint timeEndPeriod(uint uMilliseconds);
+        [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)] public static extern SafeWaitHandle CreateWaitableTimerExW(IntPtr lpTimerAttributes, string lpTimerName, uint dwFlags, uint dwDesiredAccess);
+        [DllImport("kernel32.dll", SetLastError = true)] public static extern bool SetWaitableTimer(SafeWaitHandle hTimer, ref long pDueTime, int lPeriod, IntPtr pfnCompletionRoutine, IntPtr lpArgToCompletionRoutine, bool fResume);
+        [DllImport("kernel32.dll", SetLastError = true)] public static extern uint WaitForSingleObject(SafeWaitHandle hHandle, uint dwMilliseconds);
 
         [StructLayout(LayoutKind.Sequential)]
         public struct HIDP_CAPS {
