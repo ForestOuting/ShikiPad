@@ -56,6 +56,9 @@ internal sealed class MapperForm : Form {
     private double _muteDownMs;
     private bool _muteLongPressTriggered;
     private bool _clutchToggleActionReleases;
+    // The first action or L3/R3 press after a consumable Home lock forms owns
+    // the locked modifiers; later presses must not also capture them.
+    private bool _clutchLockClaimed;
     private bool _createKeyDown;
     private bool _optionsKeyDown;
     private bool _createPendingTap;
@@ -226,8 +229,12 @@ internal sealed class MapperForm : Form {
     }
 
     private void OnTick() {
-        ControllerState s = _hid.GetCurrentState(Stopwatch.GetTimestamp());
-        double now = NowMs();
+        ProcessTick(_hid.GetCurrentState(Stopwatch.GetTimestamp()), NowMs());
+    }
+
+    // One complete mapping cycle at an explicit timestamp; regression tests
+    // drive it directly so millisecond windows are checked deterministically.
+    private void ProcessTick(ControllerState s, double now) {
         double deltaSec = Clamp((now - _lastTickMs) / 1000.0, 0.0, MaxMouseFrameSeconds);
         _lastTickMs = now;
         InputDiagnostics.ObserveFrame(s, _enabled);
@@ -331,9 +338,56 @@ internal sealed class MapperForm : Form {
         _clutchButton.Update(s.Home, now, _config.ClutchLongPressMs);
         if (!wasToggled && _clutchButton.Toggled) {
             _clutchToggleActionReleases = _accumulatedModifiers.Count > 0;
+            _clutchLockClaimed = false;
         } else if (wasToggled && !_clutchButton.Toggled) {
             _clutchToggleActionReleases = false;
+            _clutchLockClaimed = false;
         }
+    }
+
+    private bool IsClutchLockConsumable() {
+        return _clutchButton.Toggled && !_clutchButton.Held && _clutchToggleActionReleases;
+    }
+
+    // Applied when an action position or L3/R3 press captures its modifiers.
+    private int ClaimClutchLockModifiers(int mask) {
+        if (!IsClutchLockConsumable()) return mask;
+        if (!_clutchLockClaimed) {
+            _clutchLockClaimed = true;
+            return mask;
+        }
+        return mask & ~ClutchLockOnlyModifierMask();
+    }
+
+    // Locked modifiers other than the one the left stick is physically pushing now.
+    private int ClutchLockOnlyModifierMask() {
+        PhysicalKey live = LiveLeftStickModifier();
+        int mask = 0;
+        foreach (PhysicalKey key in _accumulatedModifiers) {
+            if (key != live) mask |= ModifierBindingBit(key);
+        }
+        return mask;
+    }
+
+    private PhysicalKey LiveLeftStickModifier() {
+        return IsLeftStickModifierDirection(_leftDirection) ? GetLeftStickKey(_leftDirection) : PhysicalKey.None;
+    }
+
+    // After an action consumes the lock, release the locked keys in the same
+    // tick so a second output queued behind it cannot still see them held.
+    private void ReleaseInactiveClutchModifiers() {
+        if (IsClutchActive()) return;
+        _accumulatedModifiers.Clear();
+        PhysicalKey live = LiveLeftStickModifier();
+        for (int i = _pressedLeftStickKeys.Count - 1; i >= 0; i--) {
+            PhysicalKey key = _pressedLeftStickKeys[i];
+            if (key == live) continue;
+            _injector.CurrentSource = "LeftStick";
+            _injector.CurrentReason = "Clutch consumed ModifierUp " + key;
+            _injector.KeyUp(key);
+            _pressedLeftStickKeys.RemoveAt(i);
+        }
+        _desiredLeftStickKeys.RemoveAll(key => key != live);
     }
 
     private bool IsClutchActive() {
@@ -352,10 +406,18 @@ internal sealed class MapperForm : Form {
         }
     }
 
-    private StickDirection ResolveLeftStickDirection(double x, double y) {
+    // Sectors still follow the stick immediately; hysteresis only stops 1-2
+    // LSB of jitter at a shared edge or at the radius threshold from flipping
+    // the output every report.
+    private StickDirection ResolveLeftStickDirection(double x, double y, StickDirection previous) {
         double radius = Math.Sqrt(x * x + y * y);
         StickDirection candidate = Sector(x, y);
-        if (radius < LeftStickEnterDeadzoneFor(candidate)) return StickDirection.None;
+        if (previous != StickDirection.None && candidate != previous &&
+            IsWithinSector(previous, x, y, Clamp(_config.LeftStickSectorHysteresisDegrees, 0.0, 24.99))) {
+            candidate = previous;
+        }
+        double threshold = candidate == previous ? LeftStickExitDeadzoneFor(candidate) : LeftStickEnterDeadzoneFor(candidate);
+        if (radius < threshold) return StickDirection.None;
 
         return candidate;
     }
@@ -366,9 +428,14 @@ internal sealed class MapperForm : Form {
             : Clamp(_config.LeftStickEnterDeadzone, 0.0, 1.0);
     }
 
+    private double LeftStickExitDeadzoneFor(StickDirection direction) {
+        if (!IsLeftStickModifierDirection(direction)) return LeftStickEnterDeadzoneFor(direction);
+        return Clamp(Math.Min(_config.LeftStickModifierExitDeadzone, _config.LeftStickModifierEnterDeadzone), 0.0, 1.0);
+    }
+
     private void UpdateLeftStick(ControllerState s, double now) {
         StickDirection previous = _leftDirection;
-        StickDirection next = ResolveLeftStickDirection(s.LX, s.LY);
+        StickDirection next = ResolveLeftStickDirection(s.LX, s.LY, previous);
 
         if (next != previous) {
             _leftDirection = next;
@@ -1683,7 +1750,7 @@ internal sealed class MapperForm : Form {
         hold.PendingLayer = initialLayer;
         hold.PendingLayerMs = initialLayer == layer ? layerMs : LayerTimestamp(initialLayer);
         hold.PendingSinceMs = now;
-        hold.PendingModifierMask = CaptureCurrentBindingModifiers();
+        hold.PendingModifierMask = ClaimClutchLockModifiers(CaptureCurrentBindingModifiers());
         InitializePendingTrace(ref hold, layer, layerMs, now);
         return hold;
     }
@@ -2307,6 +2374,8 @@ internal sealed class MapperForm : Form {
         if (_clutchButton.Toggled && _clutchToggleActionReleases) {
             _clutchButton.DeactivateToggle();
             _clutchToggleActionReleases = false;
+            _clutchLockClaimed = false;
+            ReleaseInactiveClutchModifiers();
         }
     }
 
@@ -2368,7 +2437,14 @@ internal sealed class MapperForm : Form {
     private void UpdateMouseButton(int button, string name, bool down, double now, ref MouseButtonHold hold) {
         if (down && !hold.PreviousPhysicalDown) {
             hold.Presses ??= new Queue<PendingMousePress>();
-            hold.Presses.Enqueue(new PendingMousePress(now, CaptureCurrentBindingModifiers()));
+            hold.Presses.Enqueue(new PendingMousePress(now, ClaimClutchLockModifiers(CaptureCurrentBindingModifiers())));
+            if (button == 1 && _config.R3FreezeMs > 0) {
+                // The click waits for the modifier-binding window, but pressing
+                // R3 deflects the stick now: freeze from the physical press until
+                // R3FreezeMs after the click is sent, so it lands where aimed.
+                double clickMs = now + Math.Max(0, _config.ModifierBindingWindowMs);
+                _mouseFreezeUntilMs = Math.Max(_mouseFreezeUntilMs, clickMs + _config.R3FreezeMs);
+            }
         } else if (!down && hold.OutputDown) {
             ReleaseMouseButton(button, name, ref hold);
         }
@@ -2390,7 +2466,7 @@ internal sealed class MapperForm : Form {
             _injector.MouseButton(button, true);
             hold.OutputDown = true;
             hold.StickyModifierMask = press.ModifierMask;
-            if (button == 1) _mouseFreezeUntilMs = now + _config.R3FreezeMs;
+            if (button == 1) _mouseFreezeUntilMs = Math.Max(_mouseFreezeUntilMs, now + _config.R3FreezeMs);
             ReleaseClutchAfterAction(ClutchConsumer.MouseButton);
 
             // A later press means this one was physically released, even during a drag.
@@ -2410,12 +2486,16 @@ internal sealed class MapperForm : Form {
     private void UpdateRightStick(ControllerState s, double now, double deltaSec, out int ix, out int iy) {
         ix = 0;
         iy = 0;
-        if (now < _mouseFreezeUntilMs) {
-            _rightStickMouse.ResetForFreeze(s.RX, s.RY, deltaSec);
+        if (_capsFnLayerActive) {
+            // Mute short press: Caps/Fn pauses pointer movement until it ends.
+            _rightStickMouse.ResetForFreeze(s.RX, s.RY, deltaSec, "caps-fn-pause");
             return;
         }
-        if (_rightStickMouse.TryUpdate(s.RX, s.RY, deltaSec, _config, out ix, out iy)) {
+        if (now < _mouseFreezeUntilMs) {
+            _rightStickMouse.ResetForFreeze(s.RX, s.RY, deltaSec, "r3-freeze");
+            return;
         }
+        _rightStickMouse.TryUpdate(s.RX, s.RY, deltaSec, _config, out ix, out iy);
     }
 
     private void SendContinuousMouseOutputs(int pointerX, int pointerY, int wheelDelta) {
@@ -2497,18 +2577,29 @@ internal sealed class MapperForm : Form {
             _muteDownMs = now;
             _muteLongPressTriggered = false;
         } else if (_prevMute && !_muteLongPressTriggered) {
-            if (now - _muteDownMs >= Math.Max(1, _config.ClutchLongPressMs)) {
+            if (now - _muteDownMs >= Math.Max(1, _config.MuteLongPressMs)) {
+                // A long press toggles the whole mapper; while disabled the
+                // controller produces no keyboard or mouse output at all.
                 _muteLongPressTriggered = true;
-                _enabled = !_enabled;
-                if (!_enabled) {
-                    ReleaseRuntimeHolds();
-                    _runtimeReleased = true;
-                }
-            } else if (!down && _enabled) {
-                ToggleCapsFnLayer("Mute");
+                SetMappingEnabled(!_enabled);
+            } else if (!down) {
+                // A short press leaves whichever Mute state is active: it ends
+                // a long-press disable (without also arming Caps/Fn), or toggles
+                // Caps/Fn, which also pauses right-stick pointer movement.
+                if (_enabled) ToggleCapsFnLayer("Mute");
+                else SetMappingEnabled(true);
             }
         }
         _prevMute = down;
+    }
+
+    private void SetMappingEnabled(bool enabled) {
+        if (_enabled == enabled) return;
+        _enabled = enabled;
+        if (!enabled) {
+            ReleaseRuntimeHolds();
+            _runtimeReleased = true;
+        }
     }
 
     private void ReleaseRuntimeHolds() {
@@ -2557,6 +2648,7 @@ internal sealed class MapperForm : Form {
         _r2Pressed = false;
         _clutchButton.Reset();
         _clutchToggleActionReleases = false;
+        _clutchLockClaimed = false;
         _prevClutchActive = false;
         _touchGesture.Reset();
         _touchGestureBlockedUntilRelease = false;
@@ -2601,6 +2693,24 @@ internal sealed class MapperForm : Form {
         if (degrees < 245.0) return StickDirection.DownLeft;
         if (degrees < 295.0) return StickDirection.Down;
         return StickDirection.DownRight;
+    }
+
+    // True when (x, y) lies inside direction's sector widened by marginDegrees on each side.
+    internal static bool IsWithinSector(StickDirection direction, double x, double y, double marginDegrees) {
+        double start, end;
+        switch (direction) {
+            case StickDirection.UpRight: start = 0.0; end = 65.0; break;
+            case StickDirection.Up: start = 65.0; end = 115.0; break;
+            case StickDirection.UpLeft: start = 115.0; end = 180.0; break;
+            case StickDirection.DownLeft: start = 180.0; end = 245.0; break;
+            case StickDirection.Down: start = 245.0; end = 295.0; break;
+            case StickDirection.DownRight: start = 295.0; end = 360.0; break;
+            default: return false;
+        }
+        double degrees = Math.Atan2(-y, x) * 180.0 / Math.PI;
+        double center = (start + end) / 2.0;
+        double offset = Math.Abs(((degrees - center) % 360.0 + 540.0) % 360.0 - 180.0);
+        return offset < (end - start) / 2.0 + marginDegrees;
     }
 
     private static StickDirection VerticalScrollDirection(double y) {

@@ -1,7 +1,7 @@
 ﻿[CmdletBinding()]
 param(
     [ValidateSet('SendInput', 'Interception')]
-    [string]$InputBackend = 'SendInput',
+    [string]$InputBackend = 'Interception',
     [switch]$PackageOnly,
     [switch]$AllowUnsigned,
     [switch]$AllowDirty
@@ -17,7 +17,7 @@ $buildDir = Join-Path $releaseDir 'builds'
 $publishDir = Join-Path $buildDir "publish-$InputBackend"
 $packageDir = Join-Path $buildDir "ShikiPad-$InputBackend"
 $driverBuild = $InputBackend -eq 'Interception'
-$deployRootExe = !$driverBuild -and !$PackageOnly
+$deployRootExe = $driverBuild -and !$PackageOnly
 $zipName = if ($driverBuild) { 'ShikiPad-release-Interception.zip' } else { 'ShikiPad.zip' }
 $zipPath = Join-Path $root $zipName
 $temporaryZip = Join-Path $buildDir "$InputBackend.tmp.zip"

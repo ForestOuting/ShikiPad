@@ -38,7 +38,7 @@ internal sealed class RightStickMouseIntegrator {
         return moved;
     }
 
-    internal void ResetForFreeze(double x, double y, double deltaSec) {
+    internal void ResetForFreeze(double x, double y, double deltaSec, string reason = "r3-freeze") {
         InputDiagnostics.OutputContext context = InputDiagnostics.CaptureOutput();
         bool recording = context.Recording != null;
         PointerDiagnosticSample diagnostic = default;
@@ -49,7 +49,7 @@ internal sealed class RightStickMouseIntegrator {
             diagnostic.RawRadius = Math.Sqrt(x * x + y * y);
             diagnostic.AccumulatedXBefore = _accumX;
             diagnostic.AccumulatedYBefore = _accumY;
-            diagnostic.Decision = "r3-freeze";
+            diagnostic.Decision = reason;
         }
         Reset();
         if (recording) InputDiagnostics.RecordPointerStep(context, diagnostic);

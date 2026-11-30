@@ -196,26 +196,43 @@ internal static class RapidActionRegressionTests {
     }
 
     private static void VerifyMutePressBoundary() {
-        foreach (double duration in new[] { 249.99, 250, 310 }) {
+        // Home keeps its 250 ms long press; Mute now needs a deliberate 3 s hold.
+        foreach (double duration in new[] { 2999.99, 3000, 3100 }) {
             var h = new Harness();
             h.MuteStep(100, true);
-            h.MuteStep(349, true);
+            h.MuteStep(3099, true);
             h.MuteStep(100 + duration, false);
-            Check((bool)h.Field("_enabled") == (duration < 250) &&
-                (bool)h.Field("_capsFnLayerActive") == (duration < 250),
-                "mute release across the 250 ms threshold distinguishes a short tap from a long press");
+            Check((bool)h.Field("_enabled") == (duration < 3000) &&
+                (bool)h.Field("_capsFnLayerActive") == (duration < 3000),
+                "mute release across the 3000 ms threshold distinguishes a short tap from a long press");
         }
         var held = new Harness();
         held.MuteStep(100, true);
-        held.MuteStep(350, true);
-        held.MuteStep(400, false);
+        held.MuteStep(3100, true);
+        Check(!(bool)held.Field("_enabled"), "a 3 s mute hold disables mapping while still held");
+        held.MuteStep(3200, false);
         Check(!(bool)held.Field("_enabled") && !(bool)held.Field("_capsFnLayerActive"), "long mute press toggles only once");
-        held.MuteStep(500, true);
-        held.MuteStep(750, false);
-        Check((bool)held.Field("_enabled") && !(bool)held.Field("_capsFnLayerActive"), "a long press can re-enable mapping");
-        held.MuteStep(800, true);
-        held.MuteStep(830, false, connected: false);
-        held.MuteStep(1200, false);
+        held.MuteStep(3300, true);
+        held.MuteStep(3400, false);
+        Check((bool)held.Field("_enabled") && !(bool)held.Field("_capsFnLayerActive"),
+            "a short press ends the long-press disable without also arming Caps/Fn");
+        held.MuteStep(3500, true);
+        held.MuteStep(6500, true);
+        held.MuteStep(6600, false);
+        Check(!(bool)held.Field("_enabled"), "a second 3 s hold disables again");
+        held.MuteStep(6700, true);
+        held.MuteStep(9700, true);
+        held.MuteStep(9800, false);
+        Check((bool)held.Field("_enabled") && !(bool)held.Field("_capsFnLayerActive"), "a 3 s hold can also re-enable mapping");
+        held.MuteStep(9900, true);
+        held.MuteStep(9950, false);
+        Check((bool)held.Field("_capsFnLayerActive"), "a short press while enabled arms Caps/Fn");
+        held.MuteStep(10000, true);
+        held.MuteStep(10050, false);
+        Check((bool)held.Field("_enabled") && !(bool)held.Field("_capsFnLayerActive"), "a second short press ends Caps/Fn");
+        held.MuteStep(10100, true);
+        held.MuteStep(10130, false, connected: false);
+        held.MuteStep(10500, false);
         Check((bool)held.Field("_enabled") && !(bool)held.Field("_capsFnLayerActive"), "disconnect cancels a pending mute press");
     }
 

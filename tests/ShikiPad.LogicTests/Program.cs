@@ -33,6 +33,7 @@ static class Program {
         TypingLayoutRegressionTests.Run();
         RapidActionRegressionTests.Run();
         PollSchedulerRegressionTests.Run();
+        KeyLogicRegressionTests.Run();
         NotNull(mapper.GetMethod("UpdateTwoFingerContinuationRepeat", BindingFlags.NonPublic | BindingFlags.Instance), "two-finger continuation update remains available");
         NotNull(mapper.GetMethod("TryRecognizeTwoFingerContinuationGesture", PrivateStatic), "two-finger continuation recognition remains available");
         Equal(null, assembly.GetType("MapperForm+TouchGesturePressType"), "hold gesture enum removed");

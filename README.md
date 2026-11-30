@@ -1,11 +1,11 @@
 # ShikiPad
 
-ShikiPad 将有线 PS5 DualSense 映射为 Windows 键鼠。**v5.5.9** 提供无驱动版和驱动版，两者使用相同的经典键位、连按、手势和 **5%** 右摇杆死区。二指右区右滑新增虚拟桌面，左滑关闭当前虚拟桌面。
+ShikiPad 将有线 PS5 DualSense 映射为 Windows 键鼠。`main` 是默认分支，根目录的 `ShikiPad.exe` 使用 Interception 驱动。**v5.5.9** 同时提供可选的 Windows SendInput 无驱动版。两种后端共用经典键位、连按、手势和 **5%** 右摇杆死区。二指右区右滑新增虚拟桌面，左滑关闭当前虚拟桌面。
 
 | 版本 | 适用情况 |
 |---|---|
+| **驱动版（默认）** `ShikiPad-release-Interception.zip` | 使用 Interception 输出键鼠。已装驱动并重启过的电脑可直接运行。首次安装请完整解压驱动版，或完整克隆 `main`，退出 ShikiPad，双击 `安装驱动.cmd`，成功后重启 Windows。 |
 | **无驱动版** `ShikiPad.zip` | 使用 Windows SendInput。权限窗口阻止输入时，每次启动只在控制台下方提示一次。 |
-| **驱动版** `ShikiPad-release-Interception.zip` | 使用 Interception 输出键鼠。已装驱动并重启过的电脑可直接运行。首次安装请完整解压驱动版，退出 ShikiPad，双击 `安装驱动.cmd`，成功后重启 Windows。 |
 
 ## 日常使用
 
@@ -92,7 +92,7 @@ ShikiPad 将有线 PS5 DualSense 映射为 Windows 键鼠。**v5.5.9** 提供无
 将下面这句话复制给支持本机终端和文件操作的 Agent：
 
 ```text
-按照随包 README 安装 ShikiPad.zip 中的经典固定键位无驱动版。保留已有驱动配置。若使用 HidHide，将实际运行的 ShikiPad.exe 路径加入应用白名单。
+按照随包 README 安装 ShikiPad-release-Interception.zip 中的经典固定键位驱动版。若尚未安装 Interception，运行安装驱动.cmd，成功后重启 Windows。若使用 HidHide，将实际运行的 ShikiPad.exe 路径加入应用白名单。
 ```
 
 启动时仍需确认 UAC 权限提示。安装无驱动版可跳过驱动安装和重启步骤。
@@ -147,18 +147,18 @@ ShikiPad 将有线 PS5 DualSense 映射为 Windows 键鼠。**v5.5.9** 提供无
 | `BUILD_INFO.txt` | 发布版本、源码提交与工作树状态 |
 | `assets/readme/` | 旧版外观参考截图；当前键位请看程序页面及本文表格 |
 
-制作发布包时可在独立、干净的 Git 工作区使用 `-PackageOnly`。该选项只生成 ZIP，适用于安装目录仍在使用的情况。默认模式还会更新根目录的 `ShikiPad.exe`、`BUILD_INFO.txt` 和校验清单。使用 `-InputBackend Interception` 生成带驱动的独立 ZIP，其中另含 `interception.dll`、驱动安装器及安装和卸载脚本。
+打包脚本默认生成 Interception 驱动版 ZIP，其中另含 `interception.dll`、驱动安装器及安装和卸载脚本。默认模式还会更新根目录的 `ShikiPad.exe`、`BUILD_INFO.txt` 和校验清单。在独立、干净的 Git 工作区传入 `-PackageOnly` 可只生成 ZIP，适用于安装目录仍在使用的情况。传入 `-InputBackend SendInput` 可生成无驱动版 ZIP。
 
 脚本会检查源码状态、文件版本、输出后端和签名，再生成 SHA-256 清单。使用 `-AllowUnsigned` 可生成未签名包。测试未提交的源码改动时可另加 `-AllowDirty`。
 
-在 `codex/local-classic-layout` 分支中，使用 .NET 8 SDK 构建并运行测试。GitHub 上的 `codex/sendinput` 分支保存双布局版本。
+在 `main` 分支使用 .NET 8 SDK 构建并运行测试，默认使用 Interception。GitHub 上的 `codex/sendinput` 分支保存早期双布局版本。
 
 ```powershell
 Set-Location C:\ShikiPad
 dotnet build -c Release
 dotnet run --project tests/ShikiPad.LogicTests -c Release
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\publish_release.ps1 -PackageOnly -AllowUnsigned
 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\publish_release.ps1 -InputBackend SendInput -PackageOnly -AllowUnsigned
-powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\publish_release.ps1 -InputBackend Interception -PackageOnly -AllowUnsigned
 ```
 
 安装路径以实际解压目录为准，上述命令以 `C:\ShikiPad` 为例。使用 HidHide 时，更新后若路径改变，应同步更新应用白名单。
@@ -195,14 +195,14 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\publish_release.ps
 | 手柄输入 | 输出 |
 |---|---|
 | 右摇杆 | 鼠标移动 |
-| L3 / R3 | 鼠标左键 / 右键；R3 按下时冻结光标 60 ms |
+| L3 / R3 | 鼠标左键 / 右键；R3 从按下起冻结光标，直到右键发出后 60 ms |
 | 左摇杆上 / 下扇区 | 鼠标滚轮 |
 | 左摇杆左上 / 左下 / 右上 / 右下 | `Left Shift` / `Ctrl` / `Win` / `Left Alt` |
 | Create / Options | `Right Alt` / `Right Ctrl` |
 | Home 短按 / 长按 | 开关蓄力锁定 / 按住期间保持蓄力 |
-| 静音键短按 / 长按 | 开关 Caps/Fn 模式 / 启用或禁用 ShikiPad |
+| 静音键短按 / 长按 | 开关 Caps/Fn 模式，开启期间右摇杆不移动指针 / 长按 3 秒禁用 ShikiPad，禁用后短按恢复 |
 
-Home 蓄力可收集多个左摇杆修饰键。先触发修饰键再短按 Home，会把已经收集的修饰键锁定给下一次符合条件的动作；这条蓄力关系不受独立 45 ms 修饰绑定窗口限制。能消费锁定的只有八个动作位置在全部键层中的输出以及 L3/R3 鼠标键；触控板 `Delete`、`Backspace`、`Caps Lock` 不会解除锁定。形成锁定时没有修饰键，则必须再短按 Home 取消。Caps/Fn 把未带 Shift 的 `1..0 - =` 转成 `F1..F12`，把小写字母转成带 Shift 的大写字母；只有实际完成上述转换的动作才会自动关闭 Caps/Fn，其他输出不会影响该模式。
+Home 蓄力可收集多个左摇杆修饰键。先触发修饰键再短按 Home，会把已经收集的修饰键锁定给下一次符合条件的动作；这条蓄力关系不受独立 45 ms 修饰绑定窗口限制。锁定的修饰键只绑定到最先按下的动作位置或 L3/R3 鼠标键；触控板 `Delete`、`Backspace`、`Caps Lock` 不会解除锁定。形成锁定时没有修饰键，则必须再短按 Home 取消。Caps/Fn 把未带 Shift 的 `1..0 - =` 转成 `F1..F12`，把小写字母转成带 Shift 的大写字母；只有实际完成上述转换的动作才会自动关闭 Caps/Fn，其他输出不会影响该模式。
 
 ### 模块身份与独立 45 ms 修饰绑定
 
@@ -245,11 +245,12 @@ HID 线程只按有线 DualSense 的固定格式解析 USB 报告（ID `0x01`，
 | L3/R3 与动作键 | 是 | 同轮发送各自完整按下/释放和已经捕获的修饰绑定；Home 消费范围保持原规则 |
 | 任意键盘或鼠标按钮与滚轮、指针 | 是 | 同轮分别即时发送；连续通道独立积分且不被离散输出跳过 |
 | 左摇杆滚轮与右摇杆指针 | 是 | 两边独立积分；同轮都达到输出条件时分别发送高分辨率滚轮与移动报告 |
-| R3 按下与右摇杆指针 | 暂停指针 | 只执行明确配置的 `R3FreezeMs = 60` 防漂移，不影响其他模块 |
+| R3 按下与右摇杆指针 | 暂停指针 | 从物理按下起暂停，直到右键在 45 ms 绑定窗口后发出再过 `R3FreezeMs = 60`，不影响其他模块 |
+| Caps/Fn 与右摇杆指针 | 暂停指针 | 静音键短按开启 Caps/Fn 期间不移动指针，关闭后立即恢复；R3 右键和左摇杆不受影响 |
 | 任意正常释放 | 同轮无条件执行 | 保留原事件位置，不会被同轮其他输出取消或推迟到下一轮 |
 | 异常清理 | 立即执行 | 停止本轮后按程序实际记录的持有状态统一释放，不猜测未确认的批量发送结果 |
 
-真正的冲突由各模块自己的规则处理：触控板手势与触控板按压仍按先触发者互斥；快捷键和完整修饰脉冲保持原子顺序；修饰键使用引用计数，多个动作共同持有时不会被其中一个提前释放；R3 仍按参数单独冻结指针 60 ms。所有 `KeyUp`、鼠标键释放和触控板手势修饰键释放都不受其他模块是否已经输出的限制。Create/Options 与左摇杆修饰键的方向、按下时间和 45 ms 绑定状态仍先于可绑定动作登记，真实 `KeyDown` 则按上面的固定顺序发送。Home 蓄力、静音键和肩键/扳机键层选择只更新控制状态，不参与输出排他。如果快捷键点按的目标键正被另一个模块保持，程序会先暂时释放该目标键，完整发送快捷键后再恢复原保持状态；触控板手势快捷键也会在原子点按期间暂时释放不需要的外部修饰键，完成后恢复。动作键自己的 45 ms 修饰绑定仍使用保留外部修饰键的普通点按路径。
+真正的冲突由各模块自己的规则处理：触控板手势与触控板按压仍按先触发者互斥；快捷键和完整修饰脉冲保持原子顺序；修饰键使用引用计数，多个动作共同持有时不会被其中一个提前释放；R3 从物理按下起冻结指针，直到右键发出后 60 ms。所有 `KeyUp`、鼠标键释放和触控板手势修饰键释放都不受其他模块是否已经输出的限制。Create/Options 与左摇杆修饰键的方向、按下时间和 45 ms 绑定状态仍先于可绑定动作登记，真实 `KeyDown` 则按上面的固定顺序发送。Home 蓄力、静音键和肩键/扳机键层选择只更新控制状态，不参与输出排他。如果快捷键点按的目标键正被另一个模块保持，程序会先暂时释放该目标键，完整发送快捷键后再恢复原保持状态；触控板手势快捷键也会在原子点按期间暂时释放不需要的外部修饰键，完成后恢复。动作键自己的 45 ms 修饰绑定仍使用保留外部修饰键的普通点按路径。
 
 ### 右摇杆鼠标参数
 
@@ -265,7 +266,7 @@ HID 线程只按有线 DualSense 的固定格式解析 USB 报告（ID `0x01`，
 | 鼠标帧倍率 | 120.0 | 速度公式内部倍率 |
 | 鼠标取整阈值 | 0.5 | 小数位移达到 0.5 个相对移动单位后输出整数移动 |
 | `MaxMouseFrameSeconds` | 0.05 s | 单帧积分上限，避免卡顿后大跳 |
-| `R3FreezeMs` | 60 ms | R3 按下瞬间冻结光标的时间 |
+| `R3FreezeMs` | 60 ms | 右键发出后继续冻结光标的时间；冻结从 R3 物理按下开始 |
 
 右摇杆使用半径 5% 的圆形死区。原始半径不超过 `0.05` 时，立即停止移动并清空平滑状态和小数余量。越过死区后，对 X/Y 做 5 ms 指数平滑，再计算 `radius = sqrt(x*x + y*y)` 和 `normalized = clamp((radius - 0.05) / 0.95, 0, 1)`。剩余 95% 行程重新映射到 0～1，因此刚超过 5% 时速度从接近 0 开始增加，不会以最高速度的 5% 起跳。
 
@@ -397,7 +398,7 @@ HID 线程只按有线 DualSense 的固定格式解析 USB 报告（ID `0x01`，
 | 右下 | `Left Alt` | 0.50 |
 | 上 / 下中间 | 鼠标滚轮 | 0.30 |
 
-修饰键扇区即时跟随当前方向，不锁定第一次进入的扇区。从一个修饰键移到另一个修饰键、滚轮区或死区时会释放前一个输出；目标扇区未达到自己的半径门槛时输出为中立。蓄力开启后，已经收集的修饰键例外，会继续保持直到蓄力解除。
+修饰键扇区即时跟随当前方向，不锁定第一次进入的扇区，也没有回中锁定：例如滚轮向下后不回中、直接转到左下，达到 0.50 半径即输出 `Ctrl`；从左上 `Shift` 直接转到左下时先释放 `Shift` 再按下 `Ctrl`，结果只有 `Ctrl`（Home 蓄力期间除外）。为防止摇杆 1～2 个刻度的抖动在边界来回切换，已经生效的扇区会多保持 5 度；修饰键扇区进入需要 0.50 半径，生效后降到 0.45 以下才释放。从一个修饰键移到另一个修饰键、滚轮区或死区时会释放前一个输出；目标扇区未达到自己的半径门槛时输出为中立。蓄力开启后，已经收集的修饰键例外，会继续保持直到蓄力解除。
 
 滚轮速度按摇杆半径连续变化。半径先按 `(radius - LeftStickEnterDeadzone) / (1 - LeftStickEnterDeadzone)` 归一化，经过 5 ms 平滑后使用指数 3.0 曲线。速度从 1500 ms 的慢速下限过渡到 15 ms 累计一个标准滚轮格；累计量达到 0.5 后即可取整发送细微的高分辨率滚轮量，余数继续保留。第一份有效滚轮量不等待固定时间窗，之后最快每 4 ms 发送一次，因此轻推可从 1 单位细微起步，推满也不会重新变成每 1 ms 一份滚轮报告。
 
@@ -407,6 +408,8 @@ HID 线程只按有线 DualSense 的固定格式解析 USB 报告（ID `0x01`，
 |---|---:|---|
 | `LeftStickEnterDeadzone` | 0.30 | 上/下滚轮扇区门槛；低于此值清空滚轮累计量 |
 | `LeftStickModifierEnterDeadzone` | 0.50 | 四个修饰键扇区门槛 |
+| `LeftStickModifierExitDeadzone` | 0.45 | 修饰键生效后的释放门槛，防止在 0.50 附近反复按下/释放 |
+| `LeftStickSectorHysteresisDegrees` | 5 度 | 已生效扇区越过边界后继续保持的角度，防止推正左/正右时 Shift↔Ctrl、Win↔Alt 来回跳 |
 | `MouseScrollCurveExponent` | 3.0 | 滚轮半径曲线指数 |
 | `MouseScrollSmoothingMs` | 5 ms | 归一化半径的短指数平滑 |
 | `ScrollSlowIntervalMs` | 1500 ms | 最慢滚轮间隔 |
@@ -420,7 +423,7 @@ HID 线程只按有线 DualSense 的固定格式解析 USB 报告（ID `0x01`，
 
 正常状态下左摇杆同一时刻只保持一个修饰键。Home 蓄力只收集左摇杆产生的多个修饰键，并在解除时统一释放；Create/Options 不归入 Home 蓄力：
 
-- 短按 Home：切换蓄力锁定。锁定形成瞬间已经收集至少一个修饰键时，下一次真实动作键会消费并解除锁定。
+- 短按 Home：切换蓄力锁定。锁定形成时已收集至少一个修饰键，则锁定只归最先按下的动作键或 L3/R3，发出对应输出后解除蓄力。绑定到真实保持动作或鼠标按钮的修饰键会持续到该动作或按钮松开。
 - 如果锁定形成时没有修饰键，之后再收集修饰键也不会改变这次锁定的“不可消费”属性，需要再次短按 Home 取消。
 - 长按 Home：只在按住期间保持蓄力，松开立即释放。
 - Home 本身不会在无修饰键时退化成真实 `Left Shift`。
@@ -432,15 +435,18 @@ HID 线程只按有线 DualSense 的固定格式解析 USB 报告（ID `0x01`，
 静音键控制 Caps/Fn 模式：
 
 - 短按开启 Caps/Fn；再次短按关闭。
+- Caps/Fn 开启期间右摇杆不移动指针，左摇杆修饰键、滚轮和 L3/R3 照常工作；Caps/Fn 关闭（转换完成或再次短按）后指针立即恢复。
 - 未带 Shift 的 `1..0`、`-`、`=` 转换为 `F1..F12`。
 - 未带 Shift 的字母转换为带 Shift 的大写字母。
 - 只有未带 Shift 的字母、`1..0`、`-`、`=` 实际完成大写或 F1–F12 转换后，才会自动关闭 Caps/Fn。
 - 方向键、Tab、Esc、Space、Enter、其他标点、L3/R3 和触控板 `Backspace`、`Delete`、`Caps Lock` 都不会关闭 Caps/Fn。
-- 长按静音键达到 250 ms 后切换 ShikiPad 启用/禁用；长按动作不会再触发短按 Caps/Fn。
+- 长按静音键达到 3 秒后切换 ShikiPad 启用/禁用；禁用期间手柄的任何输入都不会产生键盘或鼠标输出。长按动作不会再触发短按 Caps/Fn。
+- 禁用状态下短按静音键即可恢复映射，这次短按不会同时开启 Caps/Fn；再次长按 3 秒也能恢复。
 
 | 参数 | 当前值 | 作用 |
 |---|---:|---|
-| `ClutchLongPressMs` | 250 ms | Home 长按保持蓄力、静音键长按启用/禁用的判定时间 |
+| `ClutchLongPressMs` | 250 ms | Home 长按保持蓄力的判定时间 |
+| `MuteLongPressMs` | 3000 ms | 静音键长按启用/禁用的判定时间；短于此值的按压都按短按处理 |
 
 ## 打字键层
 

@@ -13,6 +13,12 @@ internal sealed class Config {
     public double MouseScrollSmoothingMs = 5.0;
     public double LeftStickEnterDeadzone = 0.30;
     public double LeftStickModifierEnterDeadzone = 0.50;
+    // Once a modifier sector is active it stays until the radius drops below
+    // this value, so a stick resting near 0.50 does not chatter KeyDown/KeyUp.
+    public double LeftStickModifierExitDeadzone = 0.45;
+    // An active left-stick sector keeps ownership this many degrees past its
+    // edge, so pushing straight left/right cannot flicker Shift/Ctrl or Win/Alt.
+    public double LeftStickSectorHysteresisDegrees = 5.0;
     public double TriggerPressThreshold = 0.25;
     public double TriggerReleaseThreshold = 0.15;
     public int RepeatDelayMs = 300;
@@ -39,6 +45,7 @@ internal sealed class Config {
     public int TouchGestureSideConfirmedWidth = 550;
     public int R3FreezeMs = 60;
     public int ClutchLongPressMs = 250;
+    public int MuteLongPressMs = 3000;
 
     public void Validate() {
         RequireFiniteNonNegative(MouseSensitivity, nameof(MouseSensitivity));
@@ -55,6 +62,14 @@ internal sealed class Config {
         RequireFiniteNonNegative(MouseScrollSmoothingMs, nameof(MouseScrollSmoothingMs));
         RequireUnitIntervalExclusiveUpper(LeftStickEnterDeadzone, nameof(LeftStickEnterDeadzone));
         RequireUnitIntervalExclusiveUpper(LeftStickModifierEnterDeadzone, nameof(LeftStickModifierEnterDeadzone));
+        RequireUnitIntervalExclusiveUpper(LeftStickModifierExitDeadzone, nameof(LeftStickModifierExitDeadzone));
+        if (LeftStickModifierExitDeadzone > LeftStickModifierEnterDeadzone) {
+            throw new InvalidOperationException(nameof(LeftStickModifierExitDeadzone) + " 不能大于 " + nameof(LeftStickModifierEnterDeadzone) + "。");
+        }
+        RequireFiniteNonNegative(LeftStickSectorHysteresisDegrees, nameof(LeftStickSectorHysteresisDegrees));
+        if (LeftStickSectorHysteresisDegrees >= 25.0) {
+            throw new InvalidOperationException(nameof(LeftStickSectorHysteresisDegrees) + " 必须小于 25 度（最窄扇区 50 度的一半）。");
+        }
         RequireUnitIntervalInclusive(TriggerPressThreshold, nameof(TriggerPressThreshold));
         RequireUnitIntervalInclusive(TriggerReleaseThreshold, nameof(TriggerReleaseThreshold));
         if (TriggerReleaseThreshold > TriggerPressThreshold) {
@@ -99,6 +114,7 @@ internal sealed class Config {
         }
         RequireNonNegative(R3FreezeMs, nameof(R3FreezeMs));
         RequirePositive(ClutchLongPressMs, nameof(ClutchLongPressMs));
+        RequirePositive(MuteLongPressMs, nameof(MuteLongPressMs));
     }
 
     private static void RequireFinitePositive(double value, string name) {
