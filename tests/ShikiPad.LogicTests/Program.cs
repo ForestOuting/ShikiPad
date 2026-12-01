@@ -829,6 +829,18 @@ static class Program {
         SetField(controllerType, twoTouches, "Touch2Active", true);
         object result = resolve.Invoke(null, new[] { twoTouches, config });
         Equal("Backspace", result.GetType().GetField("Key").GetValue(result).ToString(), "two-finger click");
+
+        // Any two contacts give Backspace wherever they are: middle+right, left+middle, both middle, left+right.
+        foreach (int[] xs in new[] { new[] { 960, 1800 }, new[] { 100, 960 }, new[] { 700, 1200 }, new[] { 100, 1800 } }) {
+            object pair = Activator.CreateInstance(controllerType);
+            SetField(controllerType, pair, "TouchCount", 2);
+            SetField(controllerType, pair, "Touch1Active", true);
+            SetField(controllerType, pair, "Touch1X", xs[0]);
+            SetField(controllerType, pair, "Touch2Active", true);
+            SetField(controllerType, pair, "Touch2X", xs[1]);
+            object pairResult = resolve.Invoke(null, new[] { pair, config });
+            Equal("Backspace", pairResult.GetType().GetField("Key").GetValue(pairResult).ToString(), $"two-finger click at x={xs[0]} and x={xs[1]}");
+        }
     }
 
     private static void VerifyHidReportParsing(Assembly assembly) {

@@ -84,7 +84,7 @@ internal static class Program {
         WriteManualGradientLine(width, panelWidth, pad + "蓄力        Home 短按锁定 / 长按保持; 锁定瞬间有修饰才被动作键消费", blockWidth);
         WriteManualGradientLine(width, panelWidth, pad + "触控板中区  按压 -> 真实 CapsLock", blockWidth);
         WriteManualGradientLine(width, panelWidth, pad + "触控板手势  起点四段判区，最终左区 / 右区; 单指 / 二指", blockWidth);
-        WriteManualGradientLine(width, panelWidth, pad + "静音键      短按 Caps/Fn 开/关(期间右摇杆停); 长按 3 秒禁用, 短按恢复", blockWidth);
+        WriteManualGradientLine(width, panelWidth, pad + "静音键      短按 Caps/Fn(右摇杆停); 长按 3 秒禁用; 有状态再按即解除", blockWidth);
         Console.WriteLine();
         WriteManualGradientLine(width, panelWidth, pad + "Caps/Fn     1..0/-/= -> F1..F12; 字母 -> 大写", blockWidth);
         

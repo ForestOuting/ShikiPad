@@ -207,33 +207,49 @@ internal static class RapidActionRegressionTests {
                 "mute release across the 3000 ms threshold distinguishes a short tap from a long press");
         }
         var held = new Harness();
+        bool Enabled() => (bool)held.Field("_enabled");
+        bool CapsFn() => (bool)held.Field("_capsFnLayerActive");
         held.MuteStep(100, true);
         held.MuteStep(3100, true);
-        Check(!(bool)held.Field("_enabled"), "a 3 s mute hold disables mapping while still held");
+        Check(!Enabled(), "with no Mute state a 3 s hold disables mapping while still held");
         held.MuteStep(3200, false);
-        Check(!(bool)held.Field("_enabled") && !(bool)held.Field("_capsFnLayerActive"), "long mute press toggles only once");
+        Check(!Enabled() && !CapsFn(), "releasing the long press changes nothing more");
+
+        // Disabled: the press itself re-enables, whether it is then short or long.
         held.MuteStep(3300, true);
+        Check(Enabled() && !CapsFn(), "pressing Mute while disabled re-enables mapping on the press");
         held.MuteStep(3400, false);
-        Check((bool)held.Field("_enabled") && !(bool)held.Field("_capsFnLayerActive"),
-            "a short press ends the long-press disable without also arming Caps/Fn");
+        Check(Enabled() && !CapsFn(), "releasing that short press does not arm Caps/Fn");
         held.MuteStep(3500, true);
         held.MuteStep(6500, true);
         held.MuteStep(6600, false);
-        Check(!(bool)held.Field("_enabled"), "a second 3 s hold disables again");
+        Check(!Enabled(), "a fresh 3 s hold disables again");
         held.MuteStep(6700, true);
+        Check(Enabled(), "the next press re-enables at once");
         held.MuteStep(9700, true);
         held.MuteStep(9800, false);
-        Check((bool)held.Field("_enabled") && !(bool)held.Field("_capsFnLayerActive"), "a 3 s hold can also re-enable mapping");
+        Check(Enabled() && !CapsFn(), "holding that press for 3 s neither disables again nor arms Caps/Fn");
+
+        // Caps/Fn: the next press ends it, whether it is then short or long.
         held.MuteStep(9900, true);
         held.MuteStep(9950, false);
-        Check((bool)held.Field("_capsFnLayerActive"), "a short press while enabled arms Caps/Fn");
+        Check(CapsFn(), "a short press with no Mute state arms Caps/Fn");
         held.MuteStep(10000, true);
-        held.MuteStep(10050, false);
-        Check((bool)held.Field("_enabled") && !(bool)held.Field("_capsFnLayerActive"), "a second short press ends Caps/Fn");
-        held.MuteStep(10100, true);
-        held.MuteStep(10130, false, connected: false);
-        held.MuteStep(10500, false);
-        Check((bool)held.Field("_enabled") && !(bool)held.Field("_capsFnLayerActive"), "disconnect cancels a pending mute press");
+        Check(Enabled() && !CapsFn(), "pressing Mute while Caps/Fn is on ends it on the press");
+        held.MuteStep(13000, true);
+        held.MuteStep(13100, false);
+        Check(Enabled() && !CapsFn(), "holding that press for 3 s neither disables nor re-arms Caps/Fn");
+        held.MuteStep(13200, true);
+        held.MuteStep(13250, false);
+        Check(CapsFn(), "a short press arms Caps/Fn again");
+        held.MuteStep(13300, true);
+        held.MuteStep(13350, false);
+        Check(Enabled() && !CapsFn(), "a short press also ends Caps/Fn");
+
+        held.MuteStep(13400, true);
+        held.MuteStep(13430, false, connected: false);
+        held.MuteStep(13800, false);
+        Check(Enabled() && !CapsFn(), "disconnect cancels a pending mute press");
     }
 
     private static void VerifyIndependentLayerAndModifierWindows() {

@@ -8,7 +8,7 @@ internal static class KeyLogicRegressionTests {
 
     internal static void Run() {
         VerifyCapsFnPausesOnlyTheRightStick();
-        VerifyLongMuteDisablesEverythingAndShortPressRestores();
+        VerifyLongMuteDisablesEverythingAndAnyPressRestores();
         VerifyR3FreezeStartsAtPhysicalPress();
         VerifyLeftStickSectorHysteresis();
         VerifyHomeLockGoesOnlyToFirstAction();
@@ -44,16 +44,20 @@ internal static class KeyLogicRegressionTests {
         Check(!h.CapsFn, "the converted letter ends Caps/Fn");
         Check(h.PointerMoves(651, 700) > 0, "the pointer resumes once Caps/Fn ends");
 
-        // A second short press also ends the pause.
+        // The next Mute press ends Caps/Fn on the press, and holding it on does not disable.
         h.Run(701, 750, _ => S(rx: 0.8, mute: true));
         h.Run(751, 800, _ => S(rx: 0.8));
         Check(h.CapsFn && h.PointerMoves(751, 800) == 0, "Caps/Fn armed again pauses the pointer again");
-        h.Run(801, 850, _ => S(rx: 0.8, mute: true));
-        h.Run(851, 900, _ => S(rx: 0.8));
-        Check(!h.CapsFn && h.PointerMoves(851, 900) > 0, "a second short Mute press ends Caps/Fn and the pause");
+        h.Run(801, 801, _ => S(rx: 0.8, mute: true));
+        Check(!h.CapsFn, "pressing Mute while Caps/Fn is on ends it on the press");
+        h.Run(802, 4000, _ => S(rx: 0.8, mute: true));
+        Check(h.Enabled && !h.CapsFn && h.PointerMoves(802, 4000) > 0,
+            "holding that press past 3 s neither disables nor re-arms Caps/Fn, and the pointer moves");
+        h.Run(4001, 4050, _ => S(rx: 0.8));
+        Check(h.Enabled && !h.CapsFn && h.PointerMoves(4001, 4050) > 0, "releasing it leaves no Mute state");
     }
 
-    private static void VerifyLongMuteDisablesEverythingAndShortPressRestores() {
+    private static void VerifyLongMuteDisablesEverythingAndAnyPressRestores() {
         var h = new Harness();
         h.Run(1, 3000, _ => S(rx: 0.8, mute: true));
         Check(h.Enabled, "Mute held for less than 3 s does not disable");
@@ -67,10 +71,21 @@ internal static class KeyLogicRegressionTests {
         Check(!h.Enabled, "releasing the 3 s hold keeps mapping disabled");
 
         h.Run(3501, 3600, _ => S());
-        h.Run(3601, 3650, _ => S(mute: true));
-        h.Run(3651, 3700, _ => S(rx: 0.8));
-        Check(h.Enabled && !h.CapsFn, "a short Mute press re-enables mapping without arming Caps/Fn");
-        Check(h.PointerMoves(3651, 3700) > 0, "the right stick works again after re-enabling");
+        h.Run(3601, 3601, _ => S(rx: 0.8, mute: true));
+        Check(h.Enabled && !h.CapsFn, "pressing Mute while disabled re-enables mapping on the press");
+        h.Run(3602, 7000, _ => S(rx: 0.8, mute: true));
+        Check(h.Enabled && !h.CapsFn, "holding that press past 3 s does not disable again");
+        Check(h.PointerMoves(3602, 7000) > 0, "the right stick works again while Mute is still held");
+        h.Run(7001, 7050, _ => S(rx: 0.8));
+        Check(h.Enabled && !h.CapsFn, "releasing it does not arm Caps/Fn");
+
+        // A short press restores the same way.
+        h.Run(7051, 10100, _ => S(mute: true));
+        Check(!h.Enabled, "a fresh 3 s hold disables again");
+        h.Run(10101, 10200, _ => S());
+        h.Run(10201, 10250, _ => S(mute: true));
+        h.Run(10251, 10300, _ => S(rx: 0.8));
+        Check(h.Enabled && !h.CapsFn && h.PointerMoves(10251, 10300) > 0, "a short press while disabled re-enables without arming Caps/Fn");
     }
 
     private static void VerifyR3FreezeStartsAtPhysicalPress() {

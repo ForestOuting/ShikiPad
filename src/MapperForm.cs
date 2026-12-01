@@ -54,7 +54,7 @@ internal sealed class MapperForm : Form {
     private bool _prevOptions;
     private bool _prevMute;
     private double _muteDownMs;
-    private bool _muteLongPressTriggered;
+    private bool _mutePressHandled;
     private bool _clutchToggleActionReleases;
     // The first action or L3/R3 press after a consumable Home lock forms owns
     // the locked modifiers; later presses must not also capture them.
@@ -244,7 +244,7 @@ internal sealed class MapperForm : Form {
                 _runtimeReleased = true;
             }
             _prevMute = false;
-            _muteLongPressTriggered = false;
+            _mutePressHandled = false;
             _inputGeneration = s.InputGeneration;
             deltaSec = 0.0;
         }
@@ -2551,14 +2551,6 @@ internal sealed class MapperForm : Form {
         _capsFnLayerActive = true;
     }
 
-    private void ToggleCapsFnLayer(string source) {
-        if (_capsFnLayerActive) {
-            DeactivateCapsFnLayer("Mute short press Caps/Fn layer off");
-        } else {
-            ActivateCapsFnLayer(source);
-        }
-    }
-
     private void DeactivateCapsFnLayer(string reason) {
         if (!_capsFnLayerActive) return;
         _injector.CurrentSource = "CapsFnLayer";
@@ -2569,25 +2561,30 @@ internal sealed class MapperForm : Form {
     private void UpdateEmergency(ControllerState s, double now) {
         if (!s.Connected) {
             _prevMute = false;
-            _muteLongPressTriggered = false;
+            _mutePressHandled = false;
             return;
         }
         bool down = s.Mute;
         if (down && !_prevMute) {
             _muteDownMs = now;
-            _muteLongPressTriggered = false;
-        } else if (_prevMute && !_muteLongPressTriggered) {
+            _mutePressHandled = false;
+            // While a Mute state is active, the press itself ends it, however
+            // long the button is then held; that press does nothing else.
+            if (!_enabled) {
+                SetMappingEnabled(true);
+                _mutePressHandled = true;
+            } else if (_capsFnLayerActive) {
+                DeactivateCapsFnLayer("Mute press Caps/Fn layer off");
+                _mutePressHandled = true;
+            }
+        } else if (_prevMute && !_mutePressHandled) {
+            // No Mute state yet: a 3 s hold disables all controller output,
+            // a shorter press arms Caps/Fn (which also pauses the right stick).
             if (now - _muteDownMs >= Math.Max(1, _config.MuteLongPressMs)) {
-                // A long press toggles the whole mapper; while disabled the
-                // controller produces no keyboard or mouse output at all.
-                _muteLongPressTriggered = true;
-                SetMappingEnabled(!_enabled);
+                _mutePressHandled = true;
+                SetMappingEnabled(false);
             } else if (!down) {
-                // A short press leaves whichever Mute state is active: it ends
-                // a long-press disable (without also arming Caps/Fn), or toggles
-                // Caps/Fn, which also pauses right-stick pointer movement.
-                if (_enabled) ToggleCapsFnLayer("Mute");
-                else SetMappingEnabled(true);
+                ActivateCapsFnLayer("Mute");
             }
         }
         _prevMute = down;
