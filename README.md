@@ -1,6 +1,6 @@
 # ShikiPad
 
-ShikiPad 将有线 PS5 DualSense 映射为 Windows 键鼠。`main` 是默认分支，根目录的 `ShikiPad.exe` 使用 Interception 驱动。**v5.5.9** 同时提供可选的 Windows SendInput 无驱动版。两种后端共用经典键位、连按、手势和 **5%** 右摇杆死区。二指右区右滑新增虚拟桌面，左滑关闭当前虚拟桌面。
+ShikiPad 将有线 PS5 DualSense 映射为 Windows 键鼠。`main` 是默认分支，根目录的 `ShikiPad.exe` 使用 Interception 驱动。**v5.6.0** 同时提供可选的 Windows SendInput 无驱动版。两种后端共用经典键位、连按、手势和 **5%** 右摇杆死区。静音键短按开启 Caps/Fn（期间右摇杆不移动指针），长按 3 秒禁用 ShikiPad，处于任一状态时再按一下即解除。
 
 | 版本 | 适用情况 |
 |---|---|
