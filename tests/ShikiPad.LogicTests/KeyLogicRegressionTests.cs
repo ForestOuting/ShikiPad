@@ -7,7 +7,9 @@ internal static class KeyLogicRegressionTests {
     private const uint MouseMove = 0x0001, MouseRightDown = 0x0008, MouseWheel = 0x0800;
 
     internal static void Run() {
-        VerifyCapsFnPausesOnlyTheRightStick();
+        VerifyMuteLocksOnlyTheRightStick();
+        VerifyHomeArmsCapsFnOrLocksOnPress();
+        VerifyDefaultDecisionWindowIs35Ms();
         VerifyLongMuteDisablesEverythingAndAnyPressRestores();
         VerifyR3FreezeStartsAtPhysicalPress();
         VerifyLeftStickSectorHysteresis();
@@ -17,80 +19,177 @@ internal static class KeyLogicRegressionTests {
         VerifyBaseKeysRepeatAndYieldToOtherLayers();
         VerifyTouchpadDeleteAndBackspaceRepeat();
         VerifyKeyRepeatFollowsWindows();
-        Console.WriteLine("Key logic: Mute pause/disable, R3 freeze, left-stick hysteresis, Home lock ownership, held letters and Base keys passed.");
+        Console.WriteLine("Key logic: Mute right-stick lock/disable, Home Caps/Fn and lock, 35 ms decision, R3 freeze, left-stick hysteresis, Home lock ownership, held letters and Base keys passed.");
     }
 
-    private static void VerifyCapsFnPausesOnlyTheRightStick() {
+    private static void VerifyMuteLocksOnlyTheRightStick() {
         var h = new Harness();
         h.Run(1, 100, _ => S(rx: 0.8));
-        Check(h.PointerMoves(1, 100) > 0, "the right stick moves the pointer before Caps/Fn");
+        Check(h.PointerMoves(1, 100) > 0, "the right stick moves the pointer before Mute");
 
         h.Run(101, 150, _ => S(rx: 0.8, mute: true));
         h.Run(151, 151, _ => S(rx: 0.8));
-        Check(h.CapsFn, "a short Mute press arms Caps/Fn");
+        Check(h.RightStickLocked && !h.CapsFn && h.Enabled, "a short Mute press locks the right stick only (no Caps/Fn)");
         h.Run(152, 400, _ => S(rx: 0.8));
-        Check(h.PointerMoves(151, 400) == 0, "Caps/Fn pauses right-stick pointer movement");
+        Check(h.PointerMoves(151, 400) == 0, "the locked right stick does not move the pointer");
 
-        // The left stick keeps working: modifier sector and wheel.
+        // Everything else keeps working: left-stick modifier and wheel, R3, keys without Caps/Fn.
         var (sx, sy) = At(135, 0.8);
         h.Run(401, 450, _ => S(rx: 0.8, lx: sx, ly: sy));
-        Check(h.KeyDowns(Harness.Scan(PhysicalKey.LShift), 401, 450) == 1, "the left-stick Shift sector still works while Caps/Fn is armed");
+        Check(h.KeyDowns(Harness.Scan(PhysicalKey.LShift), 401, 450) == 1, "the left-stick Shift sector still works while the right stick is locked");
         h.Run(451, 470, _ => S(rx: 0.8));
         h.Run(471, 520, _ => S(rx: 0.8, ly: 0.9));
-        Check(h.Mouse(MouseWheel, 471, 520) > 0, "the left-stick wheel still works while Caps/Fn is armed");
+        Check(h.Mouse(MouseWheel, 471, 520) > 0, "the left-stick wheel still works while the right stick is locked");
         h.Run(521, 540, _ => S(rx: 0.8));
+        h.Run(541, 600, t => S(rx: 0.8, r3: t < 560));
+        Check(h.Mouse(MouseRightDown, 541, 600) == 1, "R3 still clicks while the right stick is locked");
+        h.Run(601, 620, _ => S(rx: 0.8, l1: true));
+        h.Run(621, 660, _ => S(rx: 0.8, l1: true, square: true));
+        h.Run(661, 700, _ => S(rx: 0.8));
+        int q = Harness.Scan(PhysicalKey.Q), shift = Harness.Scan(PhysicalKey.LShift);
+        Check(h.KeyDowns(q, 601, 700) == 1 && !h.KeyDownWhileHeld(q, shift), "keys are plain: Mute no longer arms Caps/Fn");
+        Check(h.RightStickLocked && h.PointerMoves(601, 700) == 0, "typing does not end the right-stick lock");
 
-        // L1 + Square is q: Caps/Fn turns it into Q, then ends and the pointer resumes.
-        h.Run(541, 560, _ => S(rx: 0.8, l1: true));
-        h.Run(561, 600, _ => S(rx: 0.8, l1: true, square: true));
-        h.Run(601, 650, _ => S(rx: 0.8, l1: true));
-        h.Run(651, 700, _ => S(rx: 0.8));
-        Check(h.KeyDownWhileHeld(Harness.Scan(PhysicalKey.Q), Harness.Scan(PhysicalKey.LShift)), "Caps/Fn still converts the next letter to uppercase");
-        Check(!h.CapsFn, "the converted letter ends Caps/Fn");
-        Check(h.PointerMoves(651, 700) > 0, "the pointer resumes once Caps/Fn ends");
+        // The next Mute press ends the lock on the press, and holding it on does not disable.
+        h.Run(701, 701, _ => S(rx: 0.8, mute: true));
+        Check(!h.RightStickLocked, "pressing Mute while the right stick is locked ends it on the press");
+        h.Run(702, 1500, _ => S(rx: 0.8, mute: true));
+        Check(h.Enabled && !h.RightStickLocked && h.PointerMoves(702, 1500) > 0,
+            "holding that press past 250 ms neither disables nor locks again, and the pointer moves");
+        h.Run(1501, 1550, _ => S(rx: 0.8));
+        Check(h.Enabled && !h.RightStickLocked && h.PointerMoves(1501, 1550) > 0, "releasing it leaves no Mute state");
+    }
 
-        // The next Mute press ends Caps/Fn on the press, and holding it on does not disable.
-        h.Run(701, 750, _ => S(rx: 0.8, mute: true));
-        h.Run(751, 800, _ => S(rx: 0.8));
-        Check(h.CapsFn && h.PointerMoves(751, 800) == 0, "Caps/Fn armed again pauses the pointer again");
-        h.Run(801, 801, _ => S(rx: 0.8, mute: true));
-        Check(!h.CapsFn, "pressing Mute while Caps/Fn is on ends it on the press");
-        h.Run(802, 4000, _ => S(rx: 0.8, mute: true));
-        Check(h.Enabled && !h.CapsFn && h.PointerMoves(802, 4000) > 0,
-            "holding that press past 3 s neither disables nor re-arms Caps/Fn, and the pointer moves");
-        h.Run(4001, 4050, _ => S(rx: 0.8));
-        Check(h.Enabled && !h.CapsFn && h.PointerMoves(4001, 4050) > 0, "releasing it leaves no Mute state");
+    private static void VerifyHomeArmsCapsFnOrLocksOnPress() {
+        int q = Harness.Scan(PhysicalKey.Q), shift = Harness.Scan(PhysicalKey.LShift), ctrl = Harness.Scan(PhysicalKey.LCtrl);
+        int f10 = Harness.Scan(PhysicalKey.F10), num0 = Harness.Scan(PhysicalKey.Num0), space = Harness.Scan(PhysicalKey.Space);
+
+        // Home with no left-stick modifier arms Caps/Fn on the press; the pointer keeps moving.
+        var h = new Harness();
+        h.Run(1, 100, _ => S(rx: 0.8));
+        h.Run(101, 101, _ => S(rx: 0.8, home: true));
+        Check(h.CapsFn && !h.RightStickLocked, "a Home press with no stick modifier arms Caps/Fn at once");
+        h.Run(102, 1500, _ => S(rx: 0.8, home: true));
+        h.Run(1501, 1550, _ => S(rx: 0.8));
+        Check(h.CapsFn && h.PointerMoves(102, 1550) > 0, "Home has no long press: holding and releasing it changes nothing, and Caps/Fn does not stop the pointer");
+
+        // Keys Caps/Fn does not convert leave it on (Base Space).
+        h.Run(1551, 1600, _ => S(cross: true));
+        h.Run(1601, 1650, _ => S());
+        Check(h.KeyDowns(space, 1551, 1650) == 1 && !h.KeyDownWhileHeld(space, shift) && h.CapsFn, "Space is plain and Caps/Fn stays on");
+        // L1 + Square is q: Caps/Fn turns it into Q, then ends.
+        h.Run(1651, 1670, _ => S(l1: true));
+        h.Run(1671, 1710, _ => S(l1: true, square: true));
+        h.Run(1711, 1760, _ => S());
+        Check(h.KeyDownWhileHeld(q, shift) && !h.CapsFn, "Caps/Fn converts the next letter to uppercase and then ends");
+
+        // A digit becomes F1..F12 (R2 + Up is 0 -> F10), then Caps/Fn ends.
+        h.Run(1761, 1761, _ => S(home: true));
+        h.Run(1762, 1800, _ => S());
+        Check(h.CapsFn, "Home arms Caps/Fn again");
+        h.Run(1801, 1820, _ => S(r2: 1));
+        h.Run(1821, 1860, _ => S(r2: 1, up: true));
+        h.Run(1861, 1900, _ => S());
+        Check(h.KeyDowns(f10, 1801, 1900) == 1 && h.KeyDowns(num0, 1801, 1900) == 0 && !h.CapsFn, "Caps/Fn turns 0 into F10 and then ends");
+
+        // A Home press while Caps/Fn is on only ends it, even with a stick modifier pushed.
+        var (cx, cy) = At(212, 0.8);
+        h.Run(1901, 1901, _ => S(home: true));
+        h.Run(1902, 1950, _ => S());
+        Check(h.CapsFn, "Home arms Caps/Fn");
+        h.Run(1951, 1970, _ => S(lx: cx, ly: cy));
+        h.Run(1971, 1971, _ => S(lx: cx, ly: cy, home: true));
+        h.Run(1972, 2000, _ => S(lx: cx, ly: cy));
+        h.Run(2001, 2050, _ => S());
+        Check(!h.CapsFn && !h.IsHeld(ctrl), "a Home press while Caps/Fn is on ends it and does not lock the stick modifier");
+
+        // With a stick modifier pushed, Home locks it on the press; holding Home long changes nothing.
+        var k = new Harness();
+        k.Run(1, 50, _ => S(lx: cx, ly: cy));
+        k.Run(51, 51, _ => S(lx: cx, ly: cy, home: true));
+        Check(!k.CapsFn && k.IsHeld(ctrl), "a Home press with the stick's Ctrl pushed locks Ctrl at once");
+        k.Run(52, 1000, _ => S(lx: cx, ly: cy, home: true));
+        k.Run(1001, 1100, _ => S());
+        Check(k.IsHeld(ctrl) && !k.CapsFn, "holding Home long and letting go of everything keeps the one-shot lock");
+        k.Run(1101, 1120, _ => S(l1: true));
+        k.Run(1121, 1160, _ => S(l1: true, square: true));
+        k.Run(1161, 1200, _ => S());
+        Check(k.KeyDownWhileHeld(q, ctrl) && !k.IsHeld(ctrl), "the next action uses the lock once (Ctrl+q) and Ctrl is released");
+
+        // A Home press while locked only ends the lock.
+        var u = new Harness();
+        u.Run(1, 50, _ => S(lx: cx, ly: cy));
+        u.Run(51, 60, _ => S(lx: cx, ly: cy, home: true));
+        u.Run(61, 100, _ => S());
+        Check(u.IsHeld(ctrl), "the Ctrl lock holds");
+        u.Run(101, 110, _ => S(home: true));
+        u.Run(111, 150, _ => S());
+        Check(!u.IsHeld(ctrl) && !u.CapsFn, "a second Home press ends the lock without arming Caps/Fn");
+    }
+
+    // Shipped defaults: an action is decided 35 ms after its press, a shoulder
+    // key up to 35 ms later still picks the layer, and a modifier flicked within
+    // the window applies to the first press.
+    private static void VerifyDefaultDecisionWindowIs35Ms() {
+        int arrowUp = Harness.Scan(PhysicalKey.ArrowUp), w = Harness.Scan(PhysicalKey.W), shift = Harness.Scan(PhysicalKey.LShift);
+        var h = new Harness(defaultWindows: true);
+        h.Run(1, 49, _ => S());
+        h.Run(50, 200, _ => S(up: true));
+        var ud = h.KeyDownTimes(arrowUp);
+        Check(ud.Count >= 1 && ud[0] >= 85 && ud[0] <= 86, $"by default Base Up goes down 35 ms after the press (at {(ud.Count > 0 ? ud[0] : -1)})");
+
+        var late = new Harness(defaultWindows: true);
+        late.Run(1, 49, _ => S());
+        late.Run(50, 84, _ => S(up: true));
+        late.Run(85, 300, _ => S(up: true, l1: true));
+        Check(late.KeyDowns(w, 1, 300) == 1 && late.KeyDowns(arrowUp, 1, 300) == 0, "L1 pressed 35 ms after Up still makes it W");
+
+        var tooLate = new Harness(defaultWindows: true);
+        tooLate.Run(1, 49, _ => S());
+        tooLate.Run(50, 85, _ => S(up: true));
+        tooLate.Run(86, 300, _ => S(up: true, l1: true));
+        Check(tooLate.KeyDowns(arrowUp, 1, 300) >= 1 && tooLate.KeyDowns(w, 1, 300) == 0, "L1 pressed 36 ms after Up is too late: Up stays an arrow");
+
+        var (sx, sy) = At(135, 0.8);
+        var f = new Harness(defaultWindows: true);
+        f.Run(1, 49, _ => S());
+        f.Run(50, 59, _ => S(up: true));
+        f.Run(60, 70, _ => S(up: true, lx: sx, ly: sy));
+        f.Run(71, 300, _ => S(up: true));
+        var fd = f.KeyDownTimes(arrowUp);
+        Check(fd.Count >= 1 && fd[0] >= 85 && fd[0] <= 86 && f.KeyDownsUnder(arrowUp, shift, true, fd[0], fd[0]) == 1 && !f.IsHeld(shift),
+            "a Shift flicked within the 35 ms window wraps the first Up and is released again");
     }
 
     private static void VerifyLongMuteDisablesEverythingAndAnyPressRestores() {
         var h = new Harness();
-        h.Run(1, 3000, _ => S(rx: 0.8, mute: true));
-        Check(h.Enabled, "Mute held for less than 3 s does not disable");
-        h.Run(3001, 3001, _ => S(rx: 0.8, mute: true));
-        Check(!h.Enabled, "Mute held for 3 s disables mapping");
+        h.Run(1, 250, _ => S(rx: 0.8, mute: true));
+        Check(h.Enabled, "Mute held for less than 250 ms does not disable");
+        h.Run(251, 251, _ => S(rx: 0.8, mute: true));
+        Check(!h.Enabled, "Mute held for 250 ms disables mapping");
         int count = h.EventCount;
         var (sx, sy) = At(135, 0.8);
-        h.Run(3002, 3100, _ => S(rx: 0.8, mute: true));
-        h.Run(3101, 3500, t => S(rx: 0.8, lx: sx, ly: sy, square: t < 3300, r3: t > 3200, l1: true, home: t < 3150, touchClick: t > 3400));
+        h.Run(252, 400, _ => S(rx: 0.8, mute: true));
+        h.Run(401, 800, t => S(rx: 0.8, lx: sx, ly: sy, square: t < 600, r3: t > 500, l1: true, home: t < 450, touchClick: t > 700));
         Check(h.EventCount == count, "while disabled no controller input produces any keyboard or mouse output");
-        Check(!h.Enabled, "releasing the 3 s hold keeps mapping disabled");
+        Check(!h.Enabled && !h.CapsFn, "releasing the 250 ms hold keeps mapping disabled, and Home did nothing");
 
-        h.Run(3501, 3600, _ => S());
-        h.Run(3601, 3601, _ => S(rx: 0.8, mute: true));
-        Check(h.Enabled && !h.CapsFn, "pressing Mute while disabled re-enables mapping on the press");
-        h.Run(3602, 7000, _ => S(rx: 0.8, mute: true));
-        Check(h.Enabled && !h.CapsFn, "holding that press past 3 s does not disable again");
-        Check(h.PointerMoves(3602, 7000) > 0, "the right stick works again while Mute is still held");
-        h.Run(7001, 7050, _ => S(rx: 0.8));
-        Check(h.Enabled && !h.CapsFn, "releasing it does not arm Caps/Fn");
+        h.Run(801, 900, _ => S());
+        h.Run(901, 901, _ => S(rx: 0.8, mute: true));
+        Check(h.Enabled && !h.RightStickLocked, "pressing Mute while disabled re-enables mapping on the press");
+        h.Run(902, 2000, _ => S(rx: 0.8, mute: true));
+        Check(h.Enabled && !h.RightStickLocked, "holding that press past 250 ms does not disable again");
+        Check(h.PointerMoves(902, 2000) > 0, "the right stick works again while Mute is still held");
+        h.Run(2001, 2050, _ => S(rx: 0.8));
+        Check(h.Enabled && !h.RightStickLocked, "releasing it does not lock the right stick");
 
         // A short press restores the same way.
-        h.Run(7051, 10100, _ => S(mute: true));
-        Check(!h.Enabled, "a fresh 3 s hold disables again");
-        h.Run(10101, 10200, _ => S());
-        h.Run(10201, 10250, _ => S(mute: true));
-        h.Run(10251, 10300, _ => S(rx: 0.8));
-        Check(h.Enabled && !h.CapsFn && h.PointerMoves(10251, 10300) > 0, "a short press while disabled re-enables without arming Caps/Fn");
+        h.Run(2051, 2400, _ => S(mute: true));
+        Check(!h.Enabled, "a fresh 250 ms hold disables again");
+        h.Run(2401, 2500, _ => S());
+        h.Run(2501, 2550, _ => S(mute: true));
+        h.Run(2551, 2600, _ => S(rx: 0.8));
+        Check(h.Enabled && !h.RightStickLocked && h.PointerMoves(2551, 2600) > 0, "a short press while disabled re-enables without locking the right stick");
     }
 
     private static void VerifyR3FreezeStartsAtPhysicalPress() {
@@ -308,11 +407,11 @@ internal static class KeyLogicRegressionTests {
         Check(!f.IsHeld(shift) && f.IsHeld(w) && f.KeyDownsUnder(w, shift, true, fw[0] + 1, 700) == 0,
             "after the first W the bound Shift is up again and W repeats lowercase");
 
-        // Caps/Fn: the first W is uppercase, Caps/Fn ends, and the held W repeats lowercase.
+        // Caps/Fn (armed by Home): the first W is uppercase, Caps/Fn ends, and the held W repeats lowercase.
         var c = new Harness();
-        c.Run(1, 30, _ => S(l1: true, mute: true));
+        c.Run(1, 30, _ => S(l1: true, home: true));
         c.Run(31, 49, _ => S(l1: true));
-        Check(c.CapsFn, "a short Mute press arms Caps/Fn");
+        Check(c.CapsFn, "a Home press with no stick modifier arms Caps/Fn");
         c.Run(50, 700, _ => S(l1: true, up: true));
         var cw = c.KeyDownTimes(w);
         Check(!c.CapsFn && cw.Count >= 2 && c.KeyDownsUnder(w, shift, true, cw[0], cw[0]) == 1,
@@ -333,24 +432,6 @@ internal static class KeyLogicRegressionTests {
         Check(kw.Count >= 2 && k.KeyDownsUnder(w, ctrl, true, kw[0], kw[0]) == 1, "the locked Ctrl applies to the first W");
         Check(!k.IsHeld(ctrl) && k.IsHeld(w) && k.KeyDownsUnder(w, ctrl, true, kw[0] + 1, 900) == 0,
             "the lock is consumed: Ctrl is released and the held W repeats plain");
-
-        // A persistent Home lock (Home tapped with nothing collected) stays down:
-        // every W press and repeat is under Ctrl until Home is tapped again.
-        var pk = new Harness();
-        pk.Run(1, 49, _ => S());
-        pk.Run(50, 100, _ => S(home: true));
-        pk.Run(101, 149, _ => S());
-        pk.Run(150, 200, _ => S(lx: cx, ly: cy));
-        pk.Run(201, 249, _ => S());
-        pk.Run(250, 299, _ => S(l1: true));
-        pk.Run(300, 1300, _ => S(l1: true, up: true));
-        int pw = pk.KeyDowns(w, 1, 1300);
-        Check(pw >= 10 && pk.KeyDownsUnder(w, ctrl, true, 1, 1300) == pw && pk.IsHeld(ctrl) && pk.IsHeld(w) && pk.KeyUps(ctrl, 1, 1300) == 0,
-            "a persistent lock: every W press and repeat is under Ctrl and Ctrl stays down");
-        pk.Run(1301, 1350, _ => S(l1: true, up: true, home: true));
-        pk.Run(1351, 1650, _ => S(l1: true, up: true));
-        Check(!pk.IsHeld(ctrl) && pk.IsHeld(w) && pk.KeyDownsUnder(w, ctrl, false, 1361, 1650) >= 5,
-            "tapping Home again unlocks Ctrl and W keeps repeating plain");
     }
 
     private static void VerifyBaseKeysRepeatAndYieldToOtherLayers() {
@@ -428,40 +509,14 @@ internal static class KeyLogicRegressionTests {
             lk.Run(1201, 1250, _ => S());
             Check(!lk.IsHeld(scan) && !lk.IsHeld(ctrl), $"releasing the button releases {name}");
 
-            // A persistent Home lock (Home tapped with nothing collected, then Ctrl collected) stays
-            // down: every press and repeat is under it until Home is tapped again.
-            var pl = new Harness();
-            pl.Run(1, 49, _ => S());
-            pl.Run(50, 100, _ => S(home: true));
-            pl.Run(101, 149, _ => S());
-            pl.Run(150, 200, _ => S(lx: cx, ly: cy));
-            pl.Run(201, 249, _ => S());
-            Check(pl.IsHeld(ctrl), "a persistent Home lock keeps the collected Ctrl down");
-            pl.Run(250, 1250, _ => bk.Press(S()));
-            int locked = pl.KeyDowns(scan, 1, 1250);
-            Check(locked >= 10 && pl.KeyDownsUnder(scan, ctrl, true, 1, 1250) == locked && pl.IsHeld(ctrl) && pl.IsHeld(scan) && pl.KeyUps(ctrl, 1, 1250) == 0,
-                $"a persistent lock: every {name} press and repeat is under Ctrl and Ctrl stays down");
-            pl.Run(1251, 1300, _ => bk.Press(S(home: true)));
-            pl.Run(1301, 1600, _ => bk.Press(S()));
-            Check(!pl.IsHeld(ctrl) && pl.IsHeld(scan) && pl.KeyDownsUnder(scan, ctrl, false, 1311, 1600) >= 5,
-                $"tapping Home again unlocks Ctrl and {name} keeps repeating plain");
-            pl.Run(1601, 1650, _ => S());
-            Check(!pl.IsHeld(scan) && !pl.IsHeld(ctrl), $"releasing the button releases {name}");
-
-            // Holding Home keeps the collected Ctrl down for as long as Home is held.
-            var mh = new Harness();
-            mh.Run(1, 49, _ => S());
-            mh.Run(50, 100, _ => S(home: true));
-            mh.Run(101, 150, _ => S(home: true, lx: cx, ly: cy));
-            mh.Run(151, 199, _ => S(home: true));
-            Check(mh.IsHeld(ctrl), "holding Home keeps the collected Ctrl down");
-            mh.Run(200, 1200, _ => bk.Press(S(home: true)));
-            int held = mh.KeyDowns(scan, 1, 1200);
-            Check(held >= 10 && mh.KeyDownsUnder(scan, ctrl, true, 1, 1200) == held && mh.IsHeld(ctrl),
-                $"while Home is held every {name} press and repeat is under Ctrl");
-            mh.Run(1201, 1500, _ => bk.Press(S()));
-            Check(!mh.IsHeld(ctrl) && mh.IsHeld(scan) && mh.KeyDownsUnder(scan, ctrl, false, 1211, 1500) >= 5,
-                $"letting go of Home releases Ctrl and {name} keeps repeating plain");
+            // Caps/Fn armed by Home leaves Base keys alone and stays on for the next letter or digit.
+            var cf = new Harness();
+            cf.Run(1, 10, _ => S(home: true));
+            cf.Run(11, 49, _ => S());
+            cf.Run(50, 1000, _ => bk.Press(S()));
+            int plain = cf.KeyDowns(scan, 1, 1000);
+            Check(plain >= 10 && cf.KeyDownsUnder(scan, shift, true, 1, 1000) == 0 && cf.CapsFn,
+                $"Caps/Fn does not change {name} and stays on");
         }
 
         // A held Base arrow is cancelled by a key from another layer (L1 Right = d).
@@ -562,11 +617,11 @@ internal static class KeyLogicRegressionTests {
     private static ControllerState S(double rx = 0, double lx = 0, double ly = 0, bool mute = false, bool l1 = false,
         bool square = false, bool cross = false, bool r3 = false, bool home = false, bool touchClick = false,
         bool up = false, bool right = false, bool r1 = false, bool triangle = false, bool circle = false,
-        bool down = false, bool left = false) =>
+        bool down = false, bool left = false, double r2 = 0) =>
         new ControllerState {
             Connected = true, RX = rx, LX = lx, LY = ly, Mute = mute, L1 = l1, Square = square, Cross = cross,
             R3 = r3, Home = home, TouchClick = touchClick, Up = up, Right = right, R1 = r1, Triangle = triangle, Circle = circle,
-            Down = down, Left = left
+            Down = down, Left = left, R2 = r2
         };
 
     // Stick coordinates for an angle measured like MapperForm.Sector (counter-clockwise from right, y down).
@@ -590,13 +645,17 @@ internal static class KeyLogicRegressionTests {
         private double _now;
 
         // Tests pin the Windows default (500 ms, 30 per second) unless they check the live setting.
-        internal Harness(bool followWindows = false) {
+        internal Harness(bool followWindows = false, bool defaultWindows = false) {
             var injector = new InputInjector(input => {
                 _events.Add((_now, input));
                 if (input.type == 1) _held[ScanCode(input)] = (input.ki.dwFlags & 2) == 0;
                 return true;
             });
-            Set("_config", followWindows ? new Config() : new Config { KeyRepeatDelayMs = 500, KeyRepeatIntervalMs = 1000.0 / 30.0 });
+            // The timings below are written for 40 ms layer grace and a 45 ms modifier
+            // window; defaultWindows uses the shipped defaults (35 ms) instead.
+            Set("_config", followWindows ? new Config()
+                : defaultWindows ? new Config { KeyRepeatDelayMs = 500, KeyRepeatIntervalMs = 1000.0 / 30.0 }
+                : new Config { KeyRepeatDelayMs = 500, KeyRepeatIntervalMs = 1000.0 / 30.0, ActionLayerGraceMs = 40, ModifierBindingWindowMs = 45 });
             Set("_enabled", true);
             Set("_injector", injector);
             Set("_hid", new DirectHidController(() => throw new Exception("Key-logic tests must never open a device.")));
@@ -624,6 +683,7 @@ internal static class KeyLogicRegressionTests {
 
         internal bool Enabled => (bool)Get("_enabled");
         internal bool CapsFn => (bool)Get("_capsFnLayerActive");
+        internal bool RightStickLocked => (bool)Get("_rightStickLocked");
         internal int EventCount => _events.Count;
         internal bool IsHeld(int scan) => _held.TryGetValue(scan, out bool down) && down;
 

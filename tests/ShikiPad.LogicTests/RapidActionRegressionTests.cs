@@ -57,7 +57,9 @@ internal static class RapidActionRegressionTests {
 
     private static void CheckSequence(string text,
         Dictionary<char, (Layer layer, ActionButton button)> positions, bool overlap) {
-        var h = new Harness();
+        // Continuous typing runs at the default decision window (35 ms).
+        var h = new Harness(defaultWindows: true);
+        double decision = MapperForm.PendingActionDecisionDelayMs(new Config());
         var events = new List<(double time, Action<ControllerState> change)>();
         var expected = new List<TimedEvent>();
         double down = 100;
@@ -83,9 +85,9 @@ internal static class RapidActionRegressionTests {
             }
             events.Add((down, s => typeof(ControllerState).GetField(button.ToString()).SetValue(s, true)));
             events.Add((down + 8, s => typeof(ControllerState).GetField(button.ToString()).SetValue(s, false)));
-            events.Add((down + 45, null));
+            events.Add((down + decision, null));
             PhysicalKey key = (PhysicalKey)((int)PhysicalKey.A + c - 'a');
-            expected.AddRange(ExpectedTap(KeyStroke.Of(key)).Select(e => new TimedEvent(down + 45, e.Key, e.Up)));
+            expected.AddRange(ExpectedTap(KeyStroke.Of(key)).Select(e => new TimedEvent(down + decision, e.Key, e.Up)));
             previous = layer;
             // The following iteration chooses its interval from the actual next
             // letter, so a stable layer permits a 20 ms burst without re-timing.
@@ -99,7 +101,7 @@ internal static class RapidActionRegressionTests {
         }
         h.Step(down + 100, state);
         Check(h.Events.SequenceEqual(expected) && h.Held.Count == 0,
-            $"continuous sequence {text}, overlap={overlap}: every letter in order, once, at its own 45 ms deadline");
+            $"continuous sequence {text}, overlap={overlap}: every letter in order, once, at its own decision deadline");
 
         static void SetLayer(ControllerState s, Layer layer) {
             ControllerState next = State(layer);
@@ -198,60 +200,74 @@ internal static class RapidActionRegressionTests {
     }
 
     private static void VerifyMutePressBoundary() {
-        // Home keeps its 250 ms long press; Mute now needs a deliberate 3 s hold.
-        foreach (double duration in new[] { 2999.99, 3000, 3100 }) {
+        // Mute: a press shorter than 250 ms locks the right stick, a 250 ms hold
+        // disables all controller output. It no longer has anything to do with Caps/Fn.
+        foreach (double duration in new[] { 249.99, 250, 300 }) {
             var h = new Harness();
             h.MuteStep(100, true);
-            h.MuteStep(3099, true);
-            h.MuteStep(100 + duration, false);
-            Check((bool)h.Field("_enabled") == (duration < 3000) &&
-                (bool)h.Field("_capsFnLayerActive") == (duration < 3000),
-                "mute release across the 3000 ms threshold distinguishes a short tap from a long press");
+            h.MuteStep(100 + Math.Min(duration, 249.99), true);
+            h.MuteStep(100 + duration, duration < 250 ? false : true);
+            h.MuteStep(100 + duration + 10, false);
+            Check((bool)h.Field("_enabled") == (duration < 250) &&
+                (bool)h.Field("_rightStickLocked") == (duration < 250) &&
+                !(bool)h.Field("_capsFnLayerActive"),
+                "mute release across the 250 ms threshold distinguishes a short tap (right-stick lock) from a long press (disable)");
         }
         var held = new Harness();
         bool Enabled() => (bool)held.Field("_enabled");
+        bool Locked() => (bool)held.Field("_rightStickLocked");
         bool CapsFn() => (bool)held.Field("_capsFnLayerActive");
         held.MuteStep(100, true);
-        held.MuteStep(3100, true);
-        Check(!Enabled(), "with no Mute state a 3 s hold disables mapping while still held");
-        held.MuteStep(3200, false);
-        Check(!Enabled() && !CapsFn(), "releasing the long press changes nothing more");
+        held.MuteStep(350, true);
+        Check(!Enabled(), "with no Mute state a 250 ms hold disables mapping while still held");
+        held.MuteStep(400, false);
+        Check(!Enabled() && !Locked() && !CapsFn(), "releasing the long press changes nothing more");
 
         // Disabled: the press itself re-enables, whether it is then short or long.
-        held.MuteStep(3300, true);
-        Check(Enabled() && !CapsFn(), "pressing Mute while disabled re-enables mapping on the press");
-        held.MuteStep(3400, false);
-        Check(Enabled() && !CapsFn(), "releasing that short press does not arm Caps/Fn");
-        held.MuteStep(3500, true);
-        held.MuteStep(6500, true);
-        held.MuteStep(6600, false);
-        Check(!Enabled(), "a fresh 3 s hold disables again");
-        held.MuteStep(6700, true);
+        held.MuteStep(500, true);
+        Check(Enabled() && !Locked(), "pressing Mute while disabled re-enables mapping on the press");
+        held.MuteStep(550, false);
+        Check(Enabled() && !Locked(), "releasing that short press does not lock the right stick");
+        held.MuteStep(600, true);
+        held.MuteStep(900, true);
+        held.MuteStep(950, false);
+        Check(!Enabled(), "a fresh 250 ms hold disables again");
+        held.MuteStep(1000, true);
         Check(Enabled(), "the next press re-enables at once");
-        held.MuteStep(9700, true);
-        held.MuteStep(9800, false);
-        Check(Enabled() && !CapsFn(), "holding that press for 3 s neither disables again nor arms Caps/Fn");
+        held.MuteStep(1500, true);
+        held.MuteStep(1600, false);
+        Check(Enabled() && !Locked(), "holding that press past 250 ms neither disables again nor locks the right stick");
 
-        // Caps/Fn: the next press ends it, whether it is then short or long.
-        held.MuteStep(9900, true);
-        held.MuteStep(9950, false);
-        Check(CapsFn(), "a short press with no Mute state arms Caps/Fn");
-        held.MuteStep(10000, true);
-        Check(Enabled() && !CapsFn(), "pressing Mute while Caps/Fn is on ends it on the press");
-        held.MuteStep(13000, true);
-        held.MuteStep(13100, false);
-        Check(Enabled() && !CapsFn(), "holding that press for 3 s neither disables nor re-arms Caps/Fn");
-        held.MuteStep(13200, true);
-        held.MuteStep(13250, false);
-        Check(CapsFn(), "a short press arms Caps/Fn again");
-        held.MuteStep(13300, true);
-        held.MuteStep(13350, false);
-        Check(Enabled() && !CapsFn(), "a short press also ends Caps/Fn");
+        // Right-stick lock: the next press ends it, whether it is then short or long.
+        held.MuteStep(1700, true);
+        held.MuteStep(1750, false);
+        Check(Enabled() && Locked() && !CapsFn(), "a short press with no Mute state locks the right stick only");
+        held.MuteStep(1800, true);
+        Check(Enabled() && !Locked(), "pressing Mute while the right stick is locked ends it on the press");
+        held.MuteStep(2300, true);
+        held.MuteStep(2400, false);
+        Check(Enabled() && !Locked(), "holding that press past 250 ms neither disables nor locks again");
+        held.MuteStep(2500, true);
+        held.MuteStep(2550, false);
+        Check(Locked(), "a short press locks the right stick again");
+        held.MuteStep(2600, true);
+        held.MuteStep(2650, false);
+        Check(Enabled() && !Locked(), "a short press also ends the lock");
 
-        held.MuteStep(13400, true);
-        held.MuteStep(13430, false, connected: false);
-        held.MuteStep(13800, false);
-        Check(Enabled() && !CapsFn(), "disconnect cancels a pending mute press");
+        // Mute leaves a Caps/Fn armed by Home alone.
+        held.Call("ActivateCapsFnLayer", "Home");
+        held.MuteStep(2700, true);
+        held.MuteStep(2750, false);
+        Check(CapsFn() && Locked(), "a Mute press neither ends nor arms Caps/Fn");
+        held.MuteStep(2800, true);
+        held.MuteStep(2850, false);
+        Check(CapsFn() && !Locked(), "ending the right-stick lock leaves Caps/Fn on");
+        held.Call("DeactivateCapsFnLayer", "test");
+
+        held.MuteStep(2900, true);
+        held.MuteStep(2930, false, connected: false);
+        held.MuteStep(3300, false);
+        Check(Enabled() && !Locked(), "disconnect cancels a pending mute press");
     }
 
     private static void VerifyIndependentLayerAndModifierWindows() {
@@ -479,7 +495,9 @@ internal static class RapidActionRegressionTests {
         internal readonly HashSet<int> Held = new();
         private double _now;
 
-        internal Harness() {
+        // The boundary tests below are written for 40 ms layer grace and a 45 ms
+        // modifier window; defaultWindows uses the shipped defaults instead.
+        internal Harness(bool defaultWindows = false) {
             var injector = new InputInjector(input => {
                 if (input.type == 0) {
                     MouseEvents.Add((_now, input.mi.dwFlags));
@@ -490,7 +508,9 @@ internal static class RapidActionRegressionTests {
                 if (stroke.Up) Held.Remove(stroke.Key); else Held.Add(stroke.Key);
                 return true;
             });
-            Set("_config", new Config { KeyRepeatDelayMs = 500, KeyRepeatIntervalMs = 1000.0 / 30.0 });
+            Set("_config", defaultWindows
+                ? new Config { KeyRepeatDelayMs = 500, KeyRepeatIntervalMs = 1000.0 / 30.0 }
+                : new Config { KeyRepeatDelayMs = 500, KeyRepeatIntervalMs = 1000.0 / 30.0, ActionLayerGraceMs = 40, ModifierBindingWindowMs = 45 });
             Set("_enabled", true);
             Set("_injector", injector);
             Set("_mapping", _mapping);

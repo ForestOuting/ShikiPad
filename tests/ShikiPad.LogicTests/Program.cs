@@ -84,12 +84,15 @@ static class Program {
         Equal(1.5, configType.GetField("MouseSensitivity").GetValue(config), "mouse sensitivity default");
         Equal(0.30, configType.GetField("LeftStickEnterDeadzone").GetValue(config), "left-stick scroll deadzone default");
         Equal(0.50, configType.GetField("LeftStickModifierEnterDeadzone").GetValue(config), "left-stick modifier sector deadzone default");
-        Equal(40, configType.GetField("ActionLayerGraceMs").GetValue(config), "pure layer grace window default");
+        Equal(35, configType.GetField("ActionLayerGraceMs").GetValue(config), "pure layer grace window default");
         Equal(15, configType.GetField("ActionLayerPostGraceMs").GetValue(config), "pure layer post-grace default");
         Equal(35, configType.GetField("ComboLayerWindowMs").GetValue(config), "combo-layer window default");
         Equal(30, configType.GetField("LayerOccupancyCarryCutoffMs").GetValue(config), "layer body carry cutoff default");
         Equal(30, configType.GetField("LayerTakeoverWindowMs").GetValue(config), "layer body takeover cap default");
-        Equal(45, configType.GetField("ModifierBindingWindowMs").GetValue(config), "independent modifier binding window default");
+        Equal(35, configType.GetField("ModifierBindingWindowMs").GetValue(config), "independent modifier binding window default");
+        Equal(35.0, RequiredMethod(mapper, "PendingActionDecisionDelayMs").Invoke(null, new[] { config }), "by default an action is decided 35 ms after its press");
+        Equal(250, configType.GetField("MuteLongPressMs").GetValue(config), "Mute long press default");
+        Equal(null, configType.GetField("ClutchLongPressMs"), "Home has no long press");
         Equal(null, configType.GetField("ActionDecisionWindowMs"), "coupled action decision window removed");
         NotNull(mapper.GetMethod("ShouldWaitForPendingSingleLayerToSettle", BindingFlags.NonPublic | BindingFlags.Instance), "pure layer settle wait restored");
 

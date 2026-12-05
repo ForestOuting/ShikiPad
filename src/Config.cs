@@ -26,8 +26,8 @@ internal sealed class Config {
     // keyboard settings (repeat delay and repeat rate in Control Panel > Keyboard).
     public int KeyRepeatDelayMs = 0;
     public double KeyRepeatIntervalMs = 0.0;
-    public int ActionLayerGraceMs = 40;
-    public int ModifierBindingWindowMs = 45;
+    public int ActionLayerGraceMs = 35;
+    public int ModifierBindingWindowMs = 35;
     public int ActionLayerPostGraceMs = 15;
     public int LayerTakeoverWindowMs = 30;
     public int LayerOccupancyCarryCutoffMs = 30;
@@ -45,8 +45,9 @@ internal sealed class Config {
     public int TouchGestureDesktopRepeatIntervalMs = 550;
     public int TouchGestureSideConfirmedWidth = 550;
     public int R3FreezeMs = 60;
-    public int ClutchLongPressMs = 250;
-    public int MuteLongPressMs = 3000;
+    // Mute: a shorter press locks the right stick, a hold this long disables
+    // all controller output; with either state on, the next press ends it.
+    public int MuteLongPressMs = 250;
 
     public void Validate() {
         RequireFiniteNonNegative(MouseSensitivity, nameof(MouseSensitivity));
@@ -109,7 +110,6 @@ internal sealed class Config {
             throw new InvalidOperationException(nameof(TouchGestureSideConfirmedWidth) + " 必须在 1..960 之间。");
         }
         RequireNonNegative(R3FreezeMs, nameof(R3FreezeMs));
-        RequirePositive(ClutchLongPressMs, nameof(ClutchLongPressMs));
         RequirePositive(MuteLongPressMs, nameof(MuteLongPressMs));
     }
 

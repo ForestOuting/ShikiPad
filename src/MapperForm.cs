@@ -48,13 +48,15 @@ internal sealed class MapperForm : Form {
     private bool _touchClickKeyDown;
     private double _touchClickNextRepeatMs;
     private bool _prevClutchActive;
+    // Caps/Fn is armed by a Home press with no left-stick modifier pushed.
     private bool _capsFnLayerActive;
+    // A short Mute press stops the right stick moving the pointer.
+    private bool _rightStickLocked;
     private bool _prevCreate;
     private bool _prevOptions;
     private bool _prevMute;
     private double _muteDownMs;
     private bool _mutePressHandled;
-    private bool _clutchToggleActionReleases;
     // The first action or L3/R3 press after a consumable Home lock forms owns
     // the locked modifiers; later presses must not also capture them.
     private bool _clutchLockClaimed;
@@ -332,20 +334,26 @@ internal sealed class MapperForm : Form {
         return value <= release;
     }
 
+    // Home acts on the press, however long it is held. With a Home state on,
+    // the press only ends it. Otherwise a left-stick modifier being pushed is
+    // locked for the next action (one-shot); with none, the press arms Caps/Fn.
     private void UpdateClutchButton(ControllerState s, double now) {
-        bool wasToggled = _clutchButton.Toggled;
-        _clutchButton.Update(s.Home, now, _config.ClutchLongPressMs);
-        if (!wasToggled && _clutchButton.Toggled) {
-            _clutchToggleActionReleases = _accumulatedModifiers.Count > 0;
+        if (!_clutchButton.Update(s.Home)) return;
+        if (_clutchButton.Toggled) {
+            _clutchButton.DeactivateToggle();
             _clutchLockClaimed = false;
-        } else if (wasToggled && !_clutchButton.Toggled) {
-            _clutchToggleActionReleases = false;
+        } else if (_capsFnLayerActive) {
+            DeactivateCapsFnLayer("Home press Caps/Fn layer off");
+        } else if (_desiredLeftStickKeys.Count > 0) {
+            _clutchButton.Toggled = true;
             _clutchLockClaimed = false;
+        } else {
+            ActivateCapsFnLayer("Home");
         }
     }
 
     private bool IsClutchLockConsumable() {
-        return _clutchButton.Toggled && !_clutchButton.Held && _clutchToggleActionReleases;
+        return _clutchButton.Toggled;
     }
 
     // Applied when an action position or L3/R3 press captures its modifiers.
@@ -2338,8 +2346,8 @@ internal sealed class MapperForm : Form {
 
     // A held key goes down and stays down while its button is held, then repeats
     // like a keyboard key. Held keys never interrupt each other: each keeps its
-    // own repeat. Modifiers stay their own modules: modifiers bound in the 45 ms
-    // window, a Home lock (by its own release rules) and Caps/Fn's Shift wrap
+    // own repeat. Modifiers stay their own modules: modifiers bound in the binding
+    // window, a one-shot Home lock and Caps/Fn's Shift wrap
     // only this first KeyDown; the held key and its repeats follow the live
     // modifier keys.
     private void PressHeldKey(int index, KeyStroke key, string reason, ref ButtonHold hold, Layer keyLayer, double now, bool fnTranslated, int modifierMask) {
@@ -2415,9 +2423,8 @@ internal sealed class MapperForm : Form {
 
     private void ReleaseClutchAfterAction(ClutchConsumer consumer) {
         if (!CanConsumeClutchToggle(consumer)) return;
-        if (_clutchButton.Toggled && _clutchToggleActionReleases) {
+        if (_clutchButton.Toggled) {
             _clutchButton.DeactivateToggle();
-            _clutchToggleActionReleases = false;
             _clutchLockClaimed = false;
             ReleaseInactiveClutchModifiers();
         }
@@ -2548,9 +2555,9 @@ internal sealed class MapperForm : Form {
     private void UpdateRightStick(ControllerState s, double now, double deltaSec, out int ix, out int iy) {
         ix = 0;
         iy = 0;
-        if (_capsFnLayerActive) {
-            // Mute short press: Caps/Fn pauses pointer movement until it ends.
-            _rightStickMouse.ResetForFreeze(s.RX, s.RY, deltaSec, "caps-fn-pause");
+        if (_rightStickLocked) {
+            // Mute short press: the right stick stops moving the pointer until Mute is pressed again.
+            _rightStickMouse.ResetForFreeze(s.RX, s.RY, deltaSec, "mute-right-stick-lock");
             return;
         }
         if (now < _mouseFreezeUntilMs) {
@@ -2635,18 +2642,18 @@ internal sealed class MapperForm : Form {
             if (!_enabled) {
                 SetMappingEnabled(true);
                 _mutePressHandled = true;
-            } else if (_capsFnLayerActive) {
-                DeactivateCapsFnLayer("Mute press Caps/Fn layer off");
+            } else if (_rightStickLocked) {
+                _rightStickLocked = false;
                 _mutePressHandled = true;
             }
         } else if (_prevMute && !_mutePressHandled) {
-            // No Mute state yet: a 3 s hold disables all controller output,
-            // a shorter press arms Caps/Fn (which also pauses the right stick).
+            // No Mute state yet: a 250 ms hold disables all controller output,
+            // a shorter press locks the right stick (pointer movement only).
             if (now - _muteDownMs >= Math.Max(1, _config.MuteLongPressMs)) {
                 _mutePressHandled = true;
                 SetMappingEnabled(false);
             } else if (!down) {
-                ActivateCapsFnLayer("Mute");
+                _rightStickLocked = true;
             }
         }
         _prevMute = down;
@@ -2679,6 +2686,7 @@ internal sealed class MapperForm : Form {
         _pendingLeftStickModifierTaps.Clear();
         _accumulatedModifiers.Clear();
         DeactivateCapsFnLayer("Runtime release Caps/Fn layer");
+        _rightStickLocked = false;
         for (int i = 0; i < _holds.Length; i++) _holds[i] = new ButtonHold();
         for (int i = 0; i < _prevDown.Length; i++) _prevDown[i] = false;
         _prevL1 = false;
@@ -2706,7 +2714,6 @@ internal sealed class MapperForm : Form {
         _l2Pressed = false;
         _r2Pressed = false;
         _clutchButton.Reset();
-        _clutchToggleActionReleases = false;
         _clutchLockClaimed = false;
         _prevClutchActive = false;
         _touchGesture.Reset();

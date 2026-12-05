@@ -1,59 +1,29 @@
 using System;
 
+// Home acts on the press: every press is one tap, however long it is held.
+// Toggled is the one-shot modifier lock; Caps/Fn is kept by the mapper.
 internal sealed class ClutchButtonStateMachine {
     public bool Toggled;
-    public bool Held;
 
     private bool _prevDown;
-    private bool _longPress;
-    private bool _startedToggled;
-    private bool _suppressShortTap;
-    private double _downMs;
 
     public bool Active {
-        get { return Held || Toggled; }
+        get { return Toggled; }
     }
 
-    public void Update(bool down, double nowMs, int longPressMs) {
-        int thresholdMs = Math.Max(1, longPressMs);
-
-        if (down && !_prevDown) {
-            Held = true;
-            _longPress = false;
-            _startedToggled = Toggled;
-            _suppressShortTap = false;
-            _downMs = nowMs;
-        } else if (down && _prevDown) {
-            if (!_longPress && nowMs - _downMs >= thresholdMs) _longPress = true;
-        } else if (!down && _prevDown) {
-            double heldMs = nowMs - _downMs;
-            if (!_longPress && heldMs < thresholdMs && !_suppressShortTap) {
-                Toggled = !_startedToggled;
-            } else {
-                Toggled = false;
-            }
-            Held = false;
-            _longPress = false;
-            _startedToggled = false;
-            _suppressShortTap = false;
-            _downMs = 0;
-        }
-
+    // Returns true on the press edge only.
+    public bool Update(bool down) {
+        bool pressed = down && !_prevDown;
         _prevDown = down;
+        return pressed;
     }
 
     public void DeactivateToggle() {
         Toggled = false;
-        if (Held && !_longPress) _suppressShortTap = true;
     }
 
     public void Reset() {
         Toggled = false;
-        Held = false;
         _prevDown = false;
-        _longPress = false;
-        _startedToggled = false;
-        _suppressShortTap = false;
-        _downMs = 0;
     }
 }
