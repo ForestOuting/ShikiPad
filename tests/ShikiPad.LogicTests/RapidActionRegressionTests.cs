@@ -330,15 +330,24 @@ internal static class RapidActionRegressionTests {
         h.Step(670, State(Layer.Base));
         Check(h.Events.Count(e => e.Time == 670 && e.Up) == 1 && h.Held.Count == 0, "Base release balances the held output");
 
+        // A modifier bound in the 45 ms window wraps only the first KeyDown, as
+        // for letters and face buttons; the arrow stays down and repeats plain.
         var bound = new Harness();
         bound.Step(100, State(Layer.Base, ActionButton.Down));
         bound.Modifier(120, PhysicalKey.LCtrl);
         bound.Step(145, State(Layer.Base, ActionButton.Down));
-        bound.AssertTap(145, Layer.Base, ActionButton.Down, ctrl: true);
+        int ctrlKey = Identity(PhysicalKey.LCtrl);
+        int downKey = Identity(PhysicalKey.ArrowDown);
+        StrokeEvent[] first = bound.Events.Where(e => e.Time == 145).Select(e => new StrokeEvent(e.Key, e.Up)).ToArray();
+        Check(first.SequenceEqual(new[] { new StrokeEvent(ctrlKey, false), new StrokeEvent(downKey, false), new StrokeEvent(ctrlKey, true) }) &&
+            bound.Held.Contains(downKey) && !bound.Held.Contains(ctrlKey),
+            "a bound modifier wraps the first arrow KeyDown only and the arrow stays held");
         bound.Step(645, State(Layer.Base, ActionButton.Down));
-        bound.AssertTap(645, Layer.Base, ActionButton.Down, ctrl: true);
+        Check(bound.Events.Where(e => e.Time == 645).Select(e => new StrokeEvent(e.Key, e.Up)).SequenceEqual(new[] { new StrokeEvent(downKey, false) }),
+            "the bound arrow repeats as a plain KeyDown after the keyboard repeat delay");
         bound.Step(650, State(Layer.Base));
-        Check(bound.Held.Count == 0 && !bound.Events.Any(e => e.Time == 650), "modifier-bound Base repeat remains complete chord pulses");
+        Check(bound.Held.Count == 0 && bound.Events.Where(e => e.Time == 650).Select(e => new StrokeEvent(e.Key, e.Up)).SequenceEqual(new[] { new StrokeEvent(downKey, true) }),
+            "releasing the bound arrow lifts only the arrow");
     }
 
     private static void VerifyLayerTimingRules() {

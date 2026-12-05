@@ -138,12 +138,11 @@ static class Program {
         Equal(null, mapper.GetMethod("RegisterHomeModifier", BindingFlags.NonPublic | BindingFlags.Instance), "Home does not enter modifier binding");
         Equal(null, mapper.GetField("_homeModifierBindingWindowActive", BindingFlags.NonPublic | BindingFlags.Instance), "Home has no modifier pending state");
 
-        MethodInfo pulseBoundRepeat = RequiredMethod(mapper, "ShouldPulseBoundRepeat");
-        Equal(true, pulseBoundRepeat.Invoke(null, new object[] { true, 1 }), "a modifier-bound repeat action emits complete chord pulses");
-        Equal(false, pulseBoundRepeat.Invoke(null, new object[] { true, 0 }), "an unbound repeat action retains normal held repeat");
-        Equal(false, pulseBoundRepeat.Invoke(null, new object[] { false, 1 }), "a non-repeat action retains normal sticky hold semantics");
+        // Base arrows are plain held keys like letters and face buttons: a bound
+        // modifier wraps only the first KeyDown, so there is no chord-pulse mode.
+        Equal(null, mapper.GetMethod("ShouldPulseBoundRepeat", PrivateStatic), "Base arrows have no bound chord-pulse repeat");
         Type holdType = RequiredType(mapper.Assembly, "MapperForm+ButtonHold");
-        NotNull(holdType.GetField("BoundRepeatPulse"), "action hold records bound repeat pulse mode");
+        Equal(null, holdType.GetField("BoundRepeatPulse"), "action hold has no bound repeat pulse mode");
 
         Type clutchConsumerType = RequiredType(mapper.Assembly, "MapperForm+ClutchConsumer");
         MethodInfo canConsumeClutch = RequiredMethod(mapper, "CanConsumeClutchToggle");

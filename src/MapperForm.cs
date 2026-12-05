@@ -1654,7 +1654,7 @@ internal sealed class MapperForm : Form {
                     continue;
                 }
 
-                if (hold.KeyIsDown || hold.BoundRepeatPulse) {
+                if (hold.KeyIsDown) {
                     UpdateBaseRepeat(i, ref hold, now);
                     _holds[i] = hold;
                     _prevDown[i] = curr;
@@ -1822,7 +1822,7 @@ internal sealed class MapperForm : Form {
         }
         if (IsLetterKey(key.Key)) {
             // A press released before its decision stays one complete tap.
-            // (A released Base face button keeps its original press + release below.)
+            // (A released Base arrow or face button keeps its original press + release below.)
             TapStickyActionKey(index, key, "Button " + ActionButtonName(index) + " virtual tap", action.FnTranslated, hold.PendingModifierMask);
             hold = new ButtonHold();
             return;
@@ -2206,41 +2206,9 @@ internal sealed class MapperForm : Form {
     }
 
     private void PressStickyActionKey(int index, KeyStroke key, string reason, ref ButtonHold hold, Layer keyLayer, bool repeatable, double now, bool fnTranslated, int modifierMask) {
-        if (ShouldPulseBoundRepeat(repeatable, modifierMask)) {
-            EmitBoundActionPulse(index, key, reason + " bound pulse", modifierMask);
-            CompleteAction(fnTranslated, ClutchConsumer.ActionPosition);
-            hold.Key = key;
-            hold.KeyLayer = keyLayer;
-            hold.KeyIsDown = false;
-            hold.StickyModifierMask = modifierMask;
-            hold.RepeatEnabled = true;
-            hold.BoundRepeatPulse = true;
-            hold.KeyDownMs = now;
-            hold.NextRepeatMs = now + KeyRepeatDelayMs();
-            return;
-        }
-
         AcquireBoundModifiers(modifierMask, ActionSource(index));
         PressActionKey(index, key, reason, ref hold, keyLayer, repeatable, now, fnTranslated);
         hold.StickyModifierMask = modifierMask;
-    }
-
-    internal static bool ShouldPulseBoundRepeat(bool repeatable, int modifierMask) {
-        return repeatable && modifierMask != 0;
-    }
-
-    private void EmitBoundActionPulse(int index, KeyStroke key, string reason, int modifierMask) {
-        string source = ActionSource(index);
-        string btn = ActionButtonName(index);
-        AcquireBoundModifiers(modifierMask, source);
-        _injector.CurrentSource = source;
-        _injector.CurrentReason = reason;
-        DebugSources("Source=" + source + " Button=" + btn + " Mode=BoundPulse -> " + MappingEngine.KeyName(key));
-        if (key.Shift) _injector.KeyDown(PhysicalKey.LShift);
-        _injector.KeyDown(key.Key);
-        _injector.KeyUp(key.Key);
-        if (key.Shift) _injector.KeyUp(PhysicalKey.LShift);
-        ReleaseBoundModifiers(modifierMask, source);
     }
 
     private void TapStickyActionKey(int index, KeyStroke key, string reason, bool fnTranslated, int modifierMask) {
@@ -2353,15 +2321,19 @@ internal sealed class MapperForm : Form {
         hold.KeyLayer = keyLayer;
         hold.KeyIsDown = true;
         hold.RepeatEnabled = repeatable;
-        hold.BoundRepeatPulse = false;
         hold.KeyDownMs = now;
         hold.NextRepeatMs = now + KeyRepeatDelayMs();
         CompleteAction(fnTranslated, ClutchConsumer.ActionPosition);
     }
 
-    // Letters of every layer and the four Base face buttons are plain held keys.
+    // Letters of every layer and the eight Base keys (arrows and face buttons)
+    // are plain held keys that follow one rule.
     private static bool IsIndependentHeldKey(int index, Layer layer, KeyStroke key) {
-        return IsLetterKey(key.Key) || (layer == Layer.Base && ActionSource(index) == "FaceButton" && !IsFunctionKey(key));
+        return IsLetterKey(key.Key) || (IsBaseHeldAction(index, layer) && !IsFunctionKey(key));
+    }
+
+    private static bool IsBaseHeldAction(int index, Layer layer) {
+        return layer == Layer.Base && (ActionSource(index) == "DPad" || ActionSource(index) == "FaceButton");
     }
 
     // A held key goes down and stays down while its button is held, then repeats
@@ -2386,7 +2358,6 @@ internal sealed class MapperForm : Form {
         hold.KeyIsDown = true;
         hold.StickyModifierMask = 0;
         hold.RepeatEnabled = true;
-        hold.BoundRepeatPulse = false;
         hold.KeyDownMs = now;
         hold.NextRepeatMs = now + KeyRepeatDelayMs();
     }
@@ -2411,11 +2382,10 @@ internal sealed class MapperForm : Form {
         }
     }
 
-    // Held letters (repeating or not), and repeating Base keys, either held
-    // down or as bound-modifier pulses.
+    // Held letters (repeating or not), and repeating Base keys.
     private static bool IsCancellableHold(ButtonHold held) {
         if (IsLetterKey(held.Key.Key)) return held.KeyIsDown;
-        return held.KeyLayer == Layer.Base && held.RepeatEnabled && (held.KeyIsDown || held.BoundRepeatPulse);
+        return held.KeyLayer == Layer.Base && held.RepeatEnabled && held.KeyIsDown;
     }
 
     private void TapActionKey(int index, KeyStroke key, string reason, bool fnTranslated) {
@@ -2464,18 +2434,14 @@ internal sealed class MapperForm : Form {
     }
 
     private void UpdateBaseRepeat(int index, ref ButtonHold hold, double now) {
-        if (!hold.RepeatEnabled || (!hold.KeyIsDown && !hold.BoundRepeatPulse) || hold.Key.IsNone) return;
+        if (!hold.RepeatEnabled || !hold.KeyIsDown || hold.Key.IsNone) return;
         if (now < hold.NextRepeatMs) return;
-        if (hold.BoundRepeatPulse) {
-            EmitBoundActionPulse(index, hold.Key, "Button " + ActionButtonName(index) + " bound repeat", hold.StickyModifierMask);
-        } else {
-            string source = ActionSource(index);
-            string btn = ActionButtonName(index);
-            _injector.CurrentSource = source;
-            _injector.CurrentReason = "Button " + btn + " repeat";
-            DebugSources("Source=" + source + " Button=" + btn + " Mode=Repeat -> " + MappingEngine.KeyName(hold.Key) + "Down");
-            _injector.KeyDown(hold.Key.Key);
-        }
+        string source = ActionSource(index);
+        string btn = ActionButtonName(index);
+        _injector.CurrentSource = source;
+        _injector.CurrentReason = "Button " + btn + " repeat";
+        DebugSources("Source=" + source + " Button=" + btn + " Mode=Repeat -> " + MappingEngine.KeyName(hold.Key) + "Down");
+        _injector.KeyDown(hold.Key.Key);
         hold.NextRepeatMs = NextKeyRepeatMs(hold.NextRepeatMs, now);
     }
 
@@ -2980,7 +2946,6 @@ internal sealed class MapperForm : Form {
         public double KeyDownMs;
         public int StickyModifierMask;
         public bool RepeatEnabled;
-        public bool BoundRepeatPulse;
         public double NextRepeatMs;
     }
 
