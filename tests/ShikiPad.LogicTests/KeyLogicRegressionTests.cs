@@ -169,7 +169,7 @@ internal static class KeyLogicRegressionTests {
     private static void VerifyHeldLettersRepeatLikeAKeyboard() {
         int w = Harness.Scan(PhysicalKey.W), d = Harness.Scan(PhysicalKey.D), p = Harness.Scan(PhysicalKey.P), o = Harness.Scan(PhysicalKey.O);
 
-        // L1 layer: Up = w, Right = d. Hold W, then add D: both stay down, the repeat moves to D.
+        // L1 layer: Up = w, Right = d. Hold W, then add D: same layer, so neither interrupts the other.
         var h = new Harness();
         h.Run(1, 49, _ => S(l1: true));
         h.Run(50, 1400, t => S(l1: true, up: true, right: t >= 700));
@@ -178,7 +178,10 @@ internal static class KeyLogicRegressionTests {
         Check(wd[1] - wd[0] == 500 && wd[2] - wd[1] == 33, "W repeats like a keyboard: after 500 ms, then every 33 ms");
         var dd = h.KeyDownTimes(d);
         Check(dd.Count >= 2 && dd[0] >= 745 && dd[0] <= 746 && dd[1] - dd[0] == 500, "D goes down at its decision and repeats");
-        Check(h.KeyDowns(w, dd[0], 1400) == 0, "pressing D takes the repeat over from W");
+        var wAfter = wd.Where(x => x >= dd[0]).ToList();
+        Check(wAfter.Count >= 15 && wAfter.Zip(wAfter.Skip(1), (a, b) => b - a).All(gap => gap == 33),
+            "pressing D does not interrupt W: W keeps repeating every 33 ms");
+        Check(h.KeyDowns(w, 1250, 1400) >= 4 && h.KeyDowns(d, 1250, 1400) >= 4, "W and D both repeat at the same time");
         Check(h.KeyUps(w, 1, 1400) == 0 && h.IsHeld(w) && h.IsHeld(d), "W and D are both held down together");
         h.Run(1401, 1500, _ => S(l1: true, right: true));
         Check(h.KeyUps(w, 1401, 1401) == 1 && !h.IsHeld(w), "releasing Up releases W at once");
@@ -241,7 +244,7 @@ internal static class KeyLogicRegressionTests {
         Check(n.KeyUps(w, 1, 1000) == 0 && n.IsHeld(w) && n.KeyDowns(w, 801, 1000) >= 5,
             "the right stick, the left-stick wheel and a touchpad click leave W held and repeating");
 
-        // A newly tapped letter also ends the current repeat, as on a keyboard.
+        // A quick tap of a same-layer letter does not interrupt W either.
         var tap = new Harness();
         int q = Harness.Scan(PhysicalKey.Q);
         tap.Run(1, 49, _ => S(l1: true));
@@ -249,7 +252,7 @@ internal static class KeyLogicRegressionTests {
         tap.Run(701, 710, _ => S(l1: true, up: true, square: true));
         tap.Run(711, 1200, _ => S(l1: true, up: true));
         Check(tap.KeyDowns(q, 746, 746) == 1 && tap.KeyUps(q, 746, 746) == 1, "a quick letter press stays one complete tap");
-        Check(tap.KeyDowns(w, 747, 1200) == 0 && tap.IsHeld(w), "the tapped letter ends W's repeat; W stays down");
+        Check(tap.KeyDowns(w, 747, 1200) >= 12 && tap.KeyUps(w, 1, 1200) == 0 && tap.IsHeld(w), "W keeps repeating through the tapped q");
 
         // Punctuation keeps its single virtual tap. R1 + L1: Right = ','.
         var c = new Harness();

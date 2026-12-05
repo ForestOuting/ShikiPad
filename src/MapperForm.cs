@@ -1823,10 +1823,8 @@ internal sealed class MapperForm : Form {
         CancelOtherLayerHolds(index, resolvedLayer);
         if (IsLetterKey(key.Key)) {
             if (releasedPending) {
-                // A press released before its decision stays one complete tap,
-                // and like any newly pressed letter it ends another letter's repeat.
+                // A press released before its decision stays one complete tap.
                 TapStickyActionKey(index, key, "Button " + ActionButtonName(index) + " virtual tap", action.FnTranslated, hold.PendingModifierMask);
-                StopOtherLetterRepeats(index);
                 hold = new ButtonHold();
             } else {
                 PressHeldLetter(index, key, "Button " + ActionButtonName(index) + " letter", ref hold, resolvedLayer, now, action.FnTranslated, hold.PendingModifierMask);
@@ -2368,7 +2366,8 @@ internal sealed class MapperForm : Form {
     }
 
     // A letter goes down and stays down while its button is held, then repeats
-    // like a keyboard key. Modifiers stay their own modules: modifiers bound in
+    // like a keyboard key. Letters of the same layer never interrupt each other:
+    // each held letter keeps its own repeat. Modifiers stay their own modules: modifiers bound in
     // the 45 ms window, a Home lock and Caps/Fn's Shift wrap only this first
     // KeyDown; the held letter and its repeats follow the live modifier keys.
     private void PressHeldLetter(int index, KeyStroke key, string reason, ref ButtonHold hold, Layer keyLayer, double now, bool fnTranslated, int modifierMask) {
@@ -2382,7 +2381,6 @@ internal sealed class MapperForm : Form {
         if (key.Shift) _injector.KeyUp(PhysicalKey.LShift);
         CompleteAction(fnTranslated, ClutchConsumer.ActionPosition);
         ReleaseBoundModifiers(modifierMask, source);
-        StopOtherLetterRepeats(index);
         hold.Key = KeyStroke.Of(key.Key);
         hold.KeyLayer = keyLayer;
         hold.KeyIsDown = true;
@@ -2392,16 +2390,6 @@ internal sealed class MapperForm : Form {
         hold.KeyDownMs = now;
         hold.RepeatStartedMs = now;
         hold.NextRepeatMs = now + Math.Max(1, _config.LetterRepeatDelayMs);
-    }
-
-    // Like a keyboard, only the most recently pressed letter repeats; letters
-    // pressed earlier stay down but stop repeating, even after it is released.
-    private void StopOtherLetterRepeats(int index) {
-        for (int j = 0; j < _holds.Length; j++) {
-            if (j != index && _holds[j].KeyIsDown && IsLetterKey(_holds[j].Key.Key)) {
-                _holds[j].RepeatEnabled = false;
-            }
-        }
     }
 
     // A key from another layer takes over: a letter or Base arrow still held
