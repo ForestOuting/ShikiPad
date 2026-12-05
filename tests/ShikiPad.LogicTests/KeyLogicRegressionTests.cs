@@ -15,6 +15,8 @@ internal static class KeyLogicRegressionTests {
         VerifyHeldLettersRepeatLikeAKeyboard();
         VerifyModifiersStayIndependentOfHeldLetters();
         VerifyBaseKeysRepeatAndYieldToOtherLayers();
+        VerifyTouchpadDeleteAndBackspaceRepeat();
+        VerifyKeyRepeatFollowsWindows();
         Console.WriteLine("Key logic: Mute pause/disable, R3 freeze, left-stick hysteresis, Home lock ownership, held letters and Base keys passed.");
     }
 
@@ -175,12 +177,14 @@ internal static class KeyLogicRegressionTests {
         h.Run(50, 1400, t => S(l1: true, up: true, right: t >= 700));
         var wd = h.KeyDownTimes(w);
         Check(wd.Count >= 3 && wd[0] >= 95 && wd[0] <= 96, "W goes down at its 45 ms decision");
-        Check(wd[1] - wd[0] == 500 && wd[2] - wd[1] == 33, "W repeats like a keyboard: after 500 ms, then every 33 ms");
+        Check(wd[1] - wd[0] == 500 && wd[2] - wd[1] >= 33 && wd[2] - wd[1] <= 34, "W repeats like a keyboard: after 500 ms, then every 33.3 ms");
+        Check(wd.Count >= 26 && wd[25] - wd[1] >= 799 && wd[25] - wd[1] <= 801,
+            "the repeat runs on a fixed schedule: 24 repeats take 800 ms (30 per second), tick jitter does not add up");
         var dd = h.KeyDownTimes(d);
         Check(dd.Count >= 2 && dd[0] >= 745 && dd[0] <= 746 && dd[1] - dd[0] == 500, "D goes down at its decision and repeats");
         var wAfter = wd.Where(x => x >= dd[0]).ToList();
-        Check(wAfter.Count >= 15 && wAfter.Zip(wAfter.Skip(1), (a, b) => b - a).All(gap => gap == 33),
-            "pressing D does not interrupt W: W keeps repeating every 33 ms");
+        Check(wAfter.Count >= 15 && wAfter.Zip(wAfter.Skip(1), (a, b) => b - a).All(gap => gap == 33 || gap == 34),
+            "pressing D does not interrupt W: W keeps repeating every 33.3 ms");
         Check(h.KeyDowns(w, 1250, 1400) >= 4 && h.KeyDowns(d, 1250, 1400) >= 4, "W and D both repeat at the same time");
         Check(h.KeyUps(w, 1, 1400) == 0 && h.IsHeld(w) && h.IsHeld(d), "W and D are both held down together");
         h.Run(1401, 1500, _ => S(l1: true, right: true));
@@ -337,7 +341,7 @@ internal static class KeyLogicRegressionTests {
         int shift = Harness.Scan(PhysicalKey.LShift), ctrl = Harness.Scan(PhysicalKey.LCtrl);
         var (sx, sy) = At(135, 0.8);
 
-        // The four Base face buttons keep their single press: held until release, no repeat.
+        // The four Base face buttons repeat like keyboard keys, exactly like letters.
         var faces = new (PhysicalKey Key, Func<bool, ControllerState> State)[] {
             (PhysicalKey.Tab, on => S(square: on)), (PhysicalKey.Escape, on => S(triangle: on)),
             (PhysicalKey.Space, on => S(cross: on)), (PhysicalKey.Enter, on => S(circle: on)),
@@ -346,22 +350,37 @@ internal static class KeyLogicRegressionTests {
             var f = new Harness();
             int scan = Harness.Scan(face.Key);
             f.Run(1, 49, _ => S());
-            f.Run(50, 2500, _ => face.State(true));
+            f.Run(50, 1500, _ => face.State(true));
             var fd = f.KeyDownTimes(scan);
-            Check(fd.Count == 1 && fd[0] >= 95 && fd[0] <= 96 && f.KeyUps(scan, 1, 2500) == 0 && f.IsHeld(scan),
-                $"Base {face.Key} goes down once at its decision and stays down without repeating");
-            f.Run(2501, 2550, _ => S());
-            Check(f.KeyUps(scan, 2501, 2501) == 1 && !f.IsHeld(scan) && f.KeyDowns(scan, 2501, 2550) == 0, $"releasing Base {face.Key} ends it");
+            Check(fd.Count >= 20 && fd[0] >= 95 && fd[0] <= 96 && fd[1] - fd[0] == 500 &&
+                fd.Skip(1).Zip(fd.Skip(2), (x, y) => y - x).All(gap => gap == 33 || gap == 34),
+                $"Base {face.Key} goes down at its decision and repeats like a keyboard key");
+            Check(f.KeyUps(scan, 1, 1500) == 0 && f.IsHeld(scan), $"Base {face.Key} stays down while held");
+            f.Run(1501, 1550, _ => S());
+            Check(f.KeyUps(scan, 1501, 1501) == 1 && !f.IsHeld(scan) && f.KeyDowns(scan, 1501, 1550) == 0, $"releasing Base {face.Key} ends it");
         }
 
-        // With a bound modifier a face button is the same single held press.
+        // A quick face-button press released before its decision is still one press and release.
+        var qt = new Harness();
+        qt.Run(1, 49, _ => S());
+        qt.Run(50, 70, _ => S(cross: true));
+        qt.Run(71, 400, _ => S());
+        Check(qt.KeyDowns(space, 1, 400) == 1 && qt.KeyUps(space, 1, 400) == 1 && !qt.IsHeld(space), "a quick Cross press is one Space");
+
+        // Modifiers stay their own modules: the stick's Shift is live, so every Space repeat is under it.
         var sh = new Harness();
         sh.Run(1, 49, _ => S(lx: sx, ly: sy));
         sh.Run(50, 1000, _ => S(lx: sx, ly: sy, cross: true));
-        Check(sh.KeyDowns(space, 1, 1000) == 1 && sh.IsHeld(space) && sh.KeyDownWhileHeld(space, shift), "stick Shift + Space stays one held press");
-        sh.Run(1001, 1050, _ => S(lx: sx, ly: sy));
-        Check(!sh.IsHeld(space) && sh.KeyUps(space, 1001, 1001) == 1, "releasing Cross releases Space");
+        int spaces = sh.KeyDowns(space, 1, 1000);
+        Check(spaces >= 10 && sh.KeyDownsUnder(space, shift, true, 1, 1000) == spaces && sh.IsHeld(space) && sh.IsHeld(shift),
+            "stick Shift + Space: Space repeats and every repeat is under the stick's Shift");
+        sh.Run(1001, 1300, _ => S(cross: true));
+        Check(!sh.IsHeld(shift) && sh.KeyDownsUnder(space, shift, false, 1011, 1300) >= 5 && sh.IsHeld(space),
+            "letting go of the stick releases Shift and Space keeps repeating plain");
+        sh.Run(1301, 1350, _ => S());
+        Check(!sh.IsHeld(space) && sh.KeyUps(space, 1301, 1301) == 1, "releasing Cross releases Space");
 
+        // A one-shot Home lock applies to the first Tab and then releases by its own rule.
         var (cx, cy) = At(212, 0.8);
         var lk = new Harness();
         lk.Run(1, 50, _ => S(lx: cx, ly: cy));
@@ -369,10 +388,12 @@ internal static class KeyLogicRegressionTests {
         lk.Run(101, 119, _ => S(lx: cx, ly: cy));
         lk.Run(120, 199, _ => S());
         lk.Run(200, 1200, _ => S(square: true));
-        Check(lk.KeyDowns(tab, 1, 1200) == 1 && lk.IsHeld(tab) && lk.IsHeld(ctrl) && lk.KeyDownWhileHeld(tab, ctrl),
-            "Home-locked Ctrl + Tab stays held with Ctrl until release, without repeating");
+        var td = lk.KeyDownTimes(tab);
+        Check(td.Count >= 10 && lk.KeyDownsUnder(tab, ctrl, true, td[0], td[0]) == 1, "the locked Ctrl applies to the first Tab");
+        Check(!lk.IsHeld(ctrl) && lk.IsHeld(tab) && lk.KeyDownsUnder(tab, ctrl, true, td[0] + 1, 1200) == 0,
+            "the one-shot lock is consumed: Ctrl is released and the held Tab repeats plain");
         lk.Run(1201, 1250, _ => S());
-        Check(!lk.IsHeld(tab) && !lk.IsHeld(ctrl), "releasing Square releases Tab and the locked Ctrl");
+        Check(!lk.IsHeld(tab) && !lk.IsHeld(ctrl), "releasing Square releases Tab");
 
         // A held Base arrow is cancelled by a key from another layer (L1 Right = d).
         var a = new Harness();
@@ -391,16 +412,18 @@ internal static class KeyLogicRegressionTests {
         a.Run(1351, 1500, _ => S(l1: true, up: true));
         Check(a.KeyDowns(w, 1396, 1397) == 1 && a.KeyDowns(arrowUp, 1301, 1500) == 0, "pressing Up again in L1 is a new W");
 
-        // A held face button does not repeat, so another layer's key leaves it alone (R1 Right = p).
+        // A repeating face button is cancelled the same way (R1 Right = p).
         var sp = new Harness();
         sp.Run(1, 49, _ => S());
         sp.Run(50, 700, _ => S(cross: true));
         sp.Run(701, 800, _ => S(r1: true, cross: true));
+        Check(sp.IsHeld(space) && sp.KeyDowns(space, 701, 800) >= 2, "pressing R1 alone keeps Space held and repeating");
         sp.Run(801, 1100, _ => S(r1: true, cross: true, right: true));
-        Check(sp.KeyDowns(p, 801, 1100) == 1 && sp.IsHeld(space) && sp.KeyUps(space, 1, 1100) == 0 && sp.KeyDowns(space, 1, 1100) == 1,
-            "an R1 key leaves a held Space down");
-        sp.Run(1101, 1150, _ => S(r1: true));
-        Check(!sp.IsHeld(space), "releasing Cross still releases Space");
+        var pd = sp.KeyDownTimes(p);
+        Check(pd.Count == 1 && sp.KeyUps(space, pd[0], pd[0]) == 1 && !sp.KeyDownWhileHeld(p, space) && !sp.IsHeld(space) &&
+            sp.KeyDowns(space, pd[0], 1100) == 0, "the R1 key cancels the repeating Space before P goes down");
+        sp.Run(1101, 1200, _ => S(r1: true, cross: true));
+        Check(sp.KeyDowns(space, 1101, 1200) == 0, "with Cross still held Space does not come back");
 
         // A bound-modifier arrow repeats as full pulses; another layer's key stops the pulses.
         var bp = new Harness();
@@ -414,16 +437,57 @@ internal static class KeyLogicRegressionTests {
         Check(bp.IsHeld(shift) && bp.KeyUps(shift, qd[0], 1400) == 0 && bp.KeyUps(arrowUp, qd[0], qd[0]) == 0,
             "stopping the pulses releases nothing: the stick's Shift stays down");
 
-        // A face button held with a bound modifier is not repeating and keeps its hold.
+        // Cancelling a Shift + Space hold releases Space only: the stick's Shift is its own module.
         var kh = new Harness();
         kh.Run(1, 49, _ => S(lx: sx, ly: sy));
         kh.Run(50, 700, _ => S(lx: sx, ly: sy, cross: true));
         kh.Run(701, 800, _ => S(lx: sx, ly: sy, l1: true, cross: true));
         kh.Run(801, 1100, _ => S(lx: sx, ly: sy, l1: true, cross: true, right: true));
-        Check(kh.KeyDowns(d, 801, 1100) == 1 && kh.IsHeld(space) && kh.KeyUps(space, 1, 1100) == 0,
-            "an L1 key leaves a Shift + Space hold alone");
-        kh.Run(1101, 1150, _ => S(lx: sx, ly: sy, l1: true));
-        Check(!kh.IsHeld(space), "releasing Cross still releases Space");
+        var kd = kh.KeyDownTimes(d);
+        Check(kd.Count >= 1 && kh.KeyUps(space, kd[0], kd[0]) == 1 && !kh.IsHeld(space) && kh.IsHeld(shift) && kh.KeyUps(shift, 1, 1100) == 0,
+            "an L1 key cancels Space while the stick's Shift stays down");
+    }
+
+    // Touchpad left-zone Delete and right-zone Backspace repeat like keyboard keys; Caps Lock never repeats.
+    private static void VerifyTouchpadDeleteAndBackspaceRepeat() {
+        static ControllerState Touch(int x, bool click) => new ControllerState {
+            Connected = true, Touch1Active = true, Touch1Id = 5, Touch1X = x, Touch1Y = 500, TouchCount = 1, TouchClick = click
+        };
+        foreach (var (x, key) in new[] { (100, PhysicalKey.Delete), (1800, PhysicalKey.Backspace) }) {
+            var h = new Harness();
+            int scan = Harness.Scan(key);
+            h.Run(1, 49, _ => S());
+            h.Run(50, 60, _ => Touch(x, false));
+            h.Run(61, 1300, _ => Touch(x, true));
+            var kd = h.KeyDownTimes(scan);
+            Check(kd.Count >= 20 && kd[0] == 61 && kd[1] - kd[0] == 500 && kd.Skip(1).Zip(kd.Skip(2), (a, b) => b - a).All(gap => gap == 33 || gap == 34),
+                $"touchpad {key} goes down on the press and repeats like a keyboard key");
+            h.Run(1301, 1350, _ => S());
+            Check(!h.IsHeld(scan) && h.KeyUps(scan, 1301, 1301) == 1, $"releasing the touchpad releases {key}");
+        }
+        var c = new Harness();
+        int caps = Harness.Scan(PhysicalKey.CapsLock);
+        c.Run(1, 49, _ => S());
+        c.Run(50, 60, _ => Touch(960, false));
+        c.Run(61, 1300, _ => Touch(960, true));
+        Check(c.KeyDowns(caps, 1, 1300) == 1, "touchpad Caps Lock still never repeats");
+    }
+
+    private static void VerifyKeyRepeatFollowsWindows() {
+        Check(MapperForm.WindowsKeyRepeatDelayMs(0) == 250 && MapperForm.WindowsKeyRepeatDelayMs(1) == 500 &&
+            MapperForm.WindowsKeyRepeatDelayMs(3) == 1000, "Windows repeat delay 0..3 maps to 250..1000 ms");
+        Check(Math.Abs(MapperForm.WindowsKeyRepeatIntervalMs(31) - 1000.0 / 30.0) < 1e-9 &&
+            Math.Abs(MapperForm.WindowsKeyRepeatIntervalMs(0) - 400.0) < 1e-9, "Windows repeat rate 31 is 30 per second, 0 is 2.5 per second");
+
+        // The default configuration follows the live Windows keyboard setting.
+        uint delaySetting = 1;
+        NativeMethods.SystemParametersInfo(0x0016, 0, ref delaySetting, 0);
+        var h = new Harness(followWindows: true);
+        int w = Harness.Scan(PhysicalKey.W);
+        h.Run(1, 49, _ => S(l1: true));
+        h.Run(50, 1300, _ => S(l1: true, up: true));
+        var wd = h.KeyDownTimes(w);
+        Check(wd.Count >= 2 && wd[1] - wd[0] == MapperForm.WindowsKeyRepeatDelayMs(delaySetting), "by default the repeat delay is the Windows keyboard delay");
     }
 
     private static ControllerState S(double rx = 0, double lx = 0, double ly = 0, bool mute = false, bool l1 = false,
@@ -454,13 +518,14 @@ internal static class KeyLogicRegressionTests {
         private readonly Dictionary<int, bool> _held = new();
         private double _now;
 
-        internal Harness() {
+        // Tests pin the Windows default (500 ms, 30 per second) unless they check the live setting.
+        internal Harness(bool followWindows = false) {
             var injector = new InputInjector(input => {
                 _events.Add((_now, input));
                 if (input.type == 1) _held[ScanCode(input)] = (input.ki.dwFlags & 2) == 0;
                 return true;
             });
-            Set("_config", new Config());
+            Set("_config", followWindows ? new Config() : new Config { KeyRepeatDelayMs = 500, KeyRepeatIntervalMs = 1000.0 / 30.0 });
             Set("_enabled", true);
             Set("_injector", injector);
             Set("_hid", new DirectHidController(() => throw new Exception("Key-logic tests must never open a device.")));

@@ -323,22 +323,22 @@ internal static class RapidActionRegressionTests {
         h.AssertTap(145, Layer.Base, ActionButton.Down);
         h.Step(165, State(Layer.Base, ActionButton.Down));
         Check(h.Events.Count(e => e.Time == 165) == 1 && h.Held.Count == 1, "second Base press becomes an ordinary held key after its own deadline");
-        h.Step(464.99, State(Layer.Base, ActionButton.Down));
+        h.Step(664.99, State(Layer.Base, ActionButton.Down));
         Check(!h.Events.Any(e => e.Time > 165), "Base repeat delay starts at the actual second press output");
-        h.Step(465, State(Layer.Base, ActionButton.Down));
-        Check(h.Events.Count(e => e.Time == 465 && !e.Up) == 1, "Base directional repeat still starts after 300 ms");
-        h.Step(470, State(Layer.Base));
-        Check(h.Events.Count(e => e.Time == 470 && e.Up) == 1 && h.Held.Count == 0, "Base release balances the held output");
+        h.Step(665, State(Layer.Base, ActionButton.Down));
+        Check(h.Events.Count(e => e.Time == 665 && !e.Up) == 1, "Base directional repeat starts after the keyboard repeat delay (500 ms)");
+        h.Step(670, State(Layer.Base));
+        Check(h.Events.Count(e => e.Time == 670 && e.Up) == 1 && h.Held.Count == 0, "Base release balances the held output");
 
         var bound = new Harness();
         bound.Step(100, State(Layer.Base, ActionButton.Down));
         bound.Modifier(120, PhysicalKey.LCtrl);
         bound.Step(145, State(Layer.Base, ActionButton.Down));
         bound.AssertTap(145, Layer.Base, ActionButton.Down, ctrl: true);
-        bound.Step(445, State(Layer.Base, ActionButton.Down));
-        bound.AssertTap(445, Layer.Base, ActionButton.Down, ctrl: true);
-        bound.Step(450, State(Layer.Base));
-        Check(bound.Held.Count == 0 && !bound.Events.Any(e => e.Time == 450), "modifier-bound Base repeat remains complete chord pulses");
+        bound.Step(645, State(Layer.Base, ActionButton.Down));
+        bound.AssertTap(645, Layer.Base, ActionButton.Down, ctrl: true);
+        bound.Step(650, State(Layer.Base));
+        Check(bound.Held.Count == 0 && !bound.Events.Any(e => e.Time == 650), "modifier-bound Base repeat remains complete chord pulses");
     }
 
     private static void VerifyLayerTimingRules() {
@@ -481,7 +481,7 @@ internal static class RapidActionRegressionTests {
                 if (stroke.Up) Held.Remove(stroke.Key); else Held.Add(stroke.Key);
                 return true;
             });
-            Set("_config", new Config());
+            Set("_config", new Config { KeyRepeatDelayMs = 500, KeyRepeatIntervalMs = 1000.0 / 30.0 });
             Set("_enabled", true);
             Set("_injector", injector);
             Set("_mapping", _mapping);

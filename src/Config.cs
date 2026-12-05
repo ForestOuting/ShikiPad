@@ -21,13 +21,11 @@ internal sealed class Config {
     public double LeftStickSectorHysteresisDegrees = 5.0;
     public double TriggerPressThreshold = 0.25;
     public double TriggerReleaseThreshold = 0.15;
-    public int RepeatDelayMs = 300;
-    public int RepeatIntervalMs = 12;
-    public int BaseRepeatSlowIntervalMs = 120;
-    public int BaseRepeatRampMs = 1500;
-    // A held letter repeats like a keyboard key (Windows default ~500 ms, ~30/s).
-    public int LetterRepeatDelayMs = 500;
-    public int LetterRepeatIntervalMs = 33;
+    // Every repeating key (letters, Base arrows and face buttons, touchpad
+    // Delete/Backspace) repeats like the real keyboard. 0 follows the Windows
+    // keyboard settings (repeat delay and repeat rate in Control Panel > Keyboard).
+    public int KeyRepeatDelayMs = 0;
+    public double KeyRepeatIntervalMs = 0.0;
     public int ActionLayerGraceMs = 40;
     public int ModifierBindingWindowMs = 45;
     public int ActionLayerPostGraceMs = 15;
@@ -79,15 +77,8 @@ internal sealed class Config {
             throw new InvalidOperationException(nameof(TriggerReleaseThreshold) + " 不能大于 " + nameof(TriggerPressThreshold) + "。");
         }
 
-        RequireNonNegative(RepeatDelayMs, nameof(RepeatDelayMs));
-        RequirePositive(RepeatIntervalMs, nameof(RepeatIntervalMs));
-        RequirePositive(BaseRepeatSlowIntervalMs, nameof(BaseRepeatSlowIntervalMs));
-        RequireNonNegative(BaseRepeatRampMs, nameof(BaseRepeatRampMs));
-        if (RepeatIntervalMs > BaseRepeatSlowIntervalMs) {
-            throw new InvalidOperationException(nameof(RepeatIntervalMs) + " 不能大于 " + nameof(BaseRepeatSlowIntervalMs) + "。");
-        }
-        RequireNonNegative(LetterRepeatDelayMs, nameof(LetterRepeatDelayMs));
-        RequirePositive(LetterRepeatIntervalMs, nameof(LetterRepeatIntervalMs));
+        RequireNonNegative(KeyRepeatDelayMs, nameof(KeyRepeatDelayMs));
+        RequireFiniteNonNegative(KeyRepeatIntervalMs, nameof(KeyRepeatIntervalMs));
         RequireNonNegative(ActionLayerGraceMs, nameof(ActionLayerGraceMs));
         RequireNonNegative(ModifierBindingWindowMs, nameof(ModifierBindingWindowMs));
         RequireNonNegative(ActionLayerPostGraceMs, nameof(ActionLayerPostGraceMs));
