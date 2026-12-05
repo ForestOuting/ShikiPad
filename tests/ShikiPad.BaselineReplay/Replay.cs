@@ -16,6 +16,12 @@ using System.Text;
 //      other module random: must match unless Base keys changed.
 //   2  control: like mode 0 with long presses, so held letters and cross-layer
 //      takeovers occur. Only reported; it differs whenever those rules changed.
+//
+// Optional environment, applied identically to both builds:
+//   SHIKIPAD_REPLAY_WINDOW_MS     sets ActionLayerGraceMs and ModifierBindingWindowMs,
+//                                 so builds with different default windows compare.
+//   SHIKIPAD_REPLAY_SKIP_HOME_MUTE=1  keeps Home and Mute released, so builds whose
+//                                 Home/Mute rules differ compare on everything else.
 static class Replay {
     private const BindingFlags PrivateInstance = BindingFlags.Instance | BindingFlags.NonPublic;
     private static readonly Type MapperType = typeof(MapperForm);
@@ -110,7 +116,13 @@ static class Replay {
 
     private static object NewMapper(Func<InputInjector.INPUT, bool> sink) {
         object mapper = RuntimeHelpers.GetUninitializedObject(MapperType);
-        Set(mapper, "_config", new Config());
+        var config = new Config();
+        string window = Environment.GetEnvironmentVariable("SHIKIPAD_REPLAY_WINDOW_MS");
+        if (!string.IsNullOrEmpty(window)) {
+            config.ActionLayerGraceMs = int.Parse(window);
+            config.ModifierBindingWindowMs = int.Parse(window);
+        }
+        Set(mapper, "_config", config);
         Set(mapper, "_enabled", true);
         Set(mapper, "_injector", new InputInjector(sink));
         Set(mapper, "_hid", new DirectHidController(() => throw new Exception("Baseline replay must never open a device.")));
@@ -130,6 +142,8 @@ static class Replay {
     }
 
     private static void Set(object mapper, string name, object value) => MapperType.GetField(name, PrivateInstance).SetValue(mapper, value);
+
+    private static readonly bool SkipHomeMute = Environment.GetEnvironmentVariable("SHIKIPAD_REPLAY_SKIP_HOME_MUTE") == "1";
 
     private sealed class Generator {
         private readonly Random _random;
@@ -168,8 +182,8 @@ static class Replay {
             s.R1 = _r1.At(t);
             s.L2 = Trigger(_l2.At(t), ref _l2Value);
             s.R2 = Trigger(_r2.At(t), ref _r2Value);
-            s.Home = _home.At(t);
-            s.Mute = _mute.At(t);
+            s.Home = _home.At(t) && !SkipHomeMute;
+            s.Mute = _mute.At(t) && !SkipHomeMute;
             s.Create = _create.At(t);
             s.Options = _options.At(t);
             s.L3 = _l3.At(t);

@@ -1,7 +1,11 @@
 param(
     [string]$Baseline = "v5.6.0",
     [int]$Scenarios = 300,
-    [int]$Ticks = 15000
+    [int]$Ticks = 15000,
+    # Same decision window for both builds (ms), for builds whose defaults differ.
+    [int]$WindowMs = 0,
+    # Keep Home and Mute released, for builds whose Home/Mute rules differ.
+    [switch]$SkipHomeMute
 )
 
 # Replays the same seeded controller timelines through the mapper of a baseline
@@ -9,6 +13,8 @@ param(
 # Modes 0 and 1 must match; mode 2 is a control that differs when hold rules change.
 
 $ErrorActionPreference = "Stop"
+$env:SHIKIPAD_REPLAY_WINDOW_MS = if ($WindowMs -gt 0) { "$WindowMs" } else { "" }
+$env:SHIKIPAD_REPLAY_SKIP_HOME_MUTE = if ($SkipHomeMute) { "1" } else { "" }
 $root = Split-Path -Parent $PSScriptRoot
 $tool = Join-Path $root "tests\ShikiPad.BaselineReplay"
 $work = Join-Path $tool ".work"
