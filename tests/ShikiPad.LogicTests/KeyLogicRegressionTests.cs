@@ -12,7 +12,10 @@ internal static class KeyLogicRegressionTests {
         VerifyR3FreezeStartsAtPhysicalPress();
         VerifyLeftStickSectorHysteresis();
         VerifyHomeLockGoesOnlyToFirstAction();
-        Console.WriteLine("Key logic: Mute pause/disable, R3 freeze, left-stick hysteresis and Home lock ownership passed.");
+        VerifyHeldLettersRepeatLikeAKeyboard();
+        VerifyModifiersStayIndependentOfHeldLetters();
+        VerifyBaseKeysRepeatAndYieldToOtherLayers();
+        Console.WriteLine("Key logic: Mute pause/disable, R3 freeze, left-stick hysteresis, Home lock ownership, held letters and Base keys passed.");
     }
 
     private static void VerifyCapsFnPausesOnlyTheRightStick() {
@@ -163,11 +166,269 @@ internal static class KeyLogicRegressionTests {
             "with simultaneous presses only the first position receives the locked Ctrl");
     }
 
+    private static void VerifyHeldLettersRepeatLikeAKeyboard() {
+        int w = Harness.Scan(PhysicalKey.W), d = Harness.Scan(PhysicalKey.D), p = Harness.Scan(PhysicalKey.P), o = Harness.Scan(PhysicalKey.O);
+
+        // L1 layer: Up = w, Right = d. Hold W, then add D: both stay down, the repeat moves to D.
+        var h = new Harness();
+        h.Run(1, 49, _ => S(l1: true));
+        h.Run(50, 1400, t => S(l1: true, up: true, right: t >= 700));
+        var wd = h.KeyDownTimes(w);
+        Check(wd.Count >= 3 && wd[0] >= 95 && wd[0] <= 96, "W goes down at its 45 ms decision");
+        Check(wd[1] - wd[0] == 500 && wd[2] - wd[1] == 33, "W repeats like a keyboard: after 500 ms, then every 33 ms");
+        var dd = h.KeyDownTimes(d);
+        Check(dd.Count >= 2 && dd[0] >= 745 && dd[0] <= 746 && dd[1] - dd[0] == 500, "D goes down at its decision and repeats");
+        Check(h.KeyDowns(w, dd[0], 1400) == 0, "pressing D takes the repeat over from W");
+        Check(h.KeyUps(w, 1, 1400) == 0 && h.IsHeld(w) && h.IsHeld(d), "W and D are both held down together");
+        h.Run(1401, 1500, _ => S(l1: true, right: true));
+        Check(h.KeyUps(w, 1401, 1401) == 1 && !h.IsHeld(w), "releasing Up releases W at once");
+        Check(h.IsHeld(d) && h.KeyDowns(d, 1401, 1500) >= 2, "D keeps going on its own");
+        h.Run(1501, 1550, _ => S());
+        Check(!h.IsHeld(d), "releasing Right releases D");
+
+        // Hold W in L1, switch to R1, then press Right (p in R1).
+        var s = new Harness();
+        s.Run(1, 49, _ => S(l1: true));
+        s.Run(50, 800, _ => S(l1: true, up: true));
+        s.Run(801, 1000, _ => S(up: true));
+        s.Run(1001, 1100, _ => S(r1: true, up: true));
+        Check(s.KeyDowns(w, 801, 1100) >= 8 && s.KeyUps(w, 1, 1100) == 0,
+            "switching shoulders alone neither releases W nor stops its repeat: the layer was decided at the press");
+        s.Run(1101, 1800, _ => S(r1: true, up: true, right: true));
+        var pd = s.KeyDownTimes(p);
+        Check(pd.Count >= 2 && pd[0] >= 1146 && pd[0] <= 1147 && pd[1] - pd[0] == 500, "P goes down and repeats");
+        Check(s.KeyUps(w, 1, pd[0] - 1) == 0 && s.KeyUps(w, pd[0], pd[0]) == 1 && !s.KeyDownWhileHeld(p, w),
+            "the R1 key cancels W: W goes up at P's decision, before P goes down");
+        Check(!s.IsHeld(w) && s.IsHeld(p) && s.KeyDowns(w, pd[0], 1800) == 0, "W is released and no longer repeats");
+        s.Run(1801, 2200, _ => S(r1: true, up: true));
+        Check(!s.IsHeld(p) && !s.IsHeld(w) && s.KeyDowns(w, 1801, 2200) == 0 && s.KeyDowns(o, 1801, 2200) == 0,
+            "releasing P brings nothing back while Up is still held");
+        s.Run(2201, 2250, _ => S(r1: true));
+        Check(s.KeyUps(w, 2201, 2250) == 0 && s.KeyDowns(o, 2201, 2250) == 0, "releasing Up after the cancel sends nothing");
+        s.Run(2251, 2400, _ => S(r1: true, up: true));
+        Check(s.KeyDowns(o, 2296, 2297) == 1 && s.IsHeld(o) && s.KeyDowns(w, 2201, 2400) == 0, "pressing Up again in R1 is a new O");
+
+        // A Base key is another layer too: Right arrow cancels W from L1.
+        var b = new Harness();
+        int arrowRight = Harness.Scan(PhysicalKey.ArrowRight);
+        b.Run(1, 49, _ => S(l1: true));
+        b.Run(50, 800, _ => S(l1: true, up: true));
+        b.Run(801, 900, _ => S(up: true));
+        Check(b.IsHeld(w) && b.KeyDowns(w, 801, 900) >= 3, "releasing L1 alone keeps W held and repeating");
+        b.Run(901, 1100, _ => S(up: true, right: true));
+        var rd = b.KeyDownTimes(arrowRight);
+        Check(rd.Count >= 1 && rd[0] >= 946 && rd[0] <= 947 && b.KeyUps(w, rd[0], rd[0]) == 1, "the Base Right arrow cancels W at its decision");
+        Check(!b.IsHeld(w) && b.IsHeld(arrowRight) && b.KeyDowns(w, rd[0], 1100) == 0, "W stays released while the arrow is held");
+
+        // Punctuation from another layer cancels too. R1 + L1: Right = ','.
+        var pc = new Harness();
+        int comma = Harness.Scan(PhysicalKey.Comma);
+        pc.Run(1, 49, _ => S(l1: true));
+        pc.Run(50, 800, _ => S(l1: true, up: true));
+        pc.Run(801, 900, _ => S(up: true));
+        pc.Run(901, 949, _ => S(l1: true, r1: true, up: true));
+        pc.Run(950, 1200, _ => S(l1: true, r1: true, up: true, right: true));
+        Check(pc.KeyDowns(comma, 950, 1200) == 1 && pc.KeyUps(w, 995, 996) == 1 && !pc.IsHeld(w) && pc.KeyDowns(w, 997, 1200) == 0,
+            "the R1+L1 comma taps once and cancels W");
+
+        // Same-layer keys never cancel, and neither do sticks or the touchpad.
+        var n = new Harness();
+        var (wx, wy) = At(270, 0.9);
+        n.Run(1, 49, _ => S(l1: true));
+        n.Run(50, 700, _ => S(l1: true, up: true));
+        n.Run(701, 800, t => S(l1: true, up: true, rx: 0.8, touchClick: t <= 740, lx: t > 750 ? wx : 0, ly: t > 750 ? wy : 0));
+        n.Run(801, 1000, _ => S(l1: true, up: true));
+        Check(n.KeyUps(w, 1, 1000) == 0 && n.IsHeld(w) && n.KeyDowns(w, 801, 1000) >= 5,
+            "the right stick, the left-stick wheel and a touchpad click leave W held and repeating");
+
+        // A newly tapped letter also ends the current repeat, as on a keyboard.
+        var tap = new Harness();
+        int q = Harness.Scan(PhysicalKey.Q);
+        tap.Run(1, 49, _ => S(l1: true));
+        tap.Run(50, 700, _ => S(l1: true, up: true));
+        tap.Run(701, 710, _ => S(l1: true, up: true, square: true));
+        tap.Run(711, 1200, _ => S(l1: true, up: true));
+        Check(tap.KeyDowns(q, 746, 746) == 1 && tap.KeyUps(q, 746, 746) == 1, "a quick letter press stays one complete tap");
+        Check(tap.KeyDowns(w, 747, 1200) == 0 && tap.IsHeld(w), "the tapped letter ends W's repeat; W stays down");
+
+        // Punctuation keeps its single virtual tap. R1 + L1: Right = ','.
+        var c = new Harness();
+        c.Run(1, 49, _ => S(l1: true, r1: true));
+        c.Run(50, 900, _ => S(l1: true, r1: true, right: true));
+        Check(c.KeyDowns(comma, 1, 900) == 1 && c.KeyUps(comma, 1, 900) == 1 && !c.IsHeld(comma),
+            "punctuation stays one virtual tap however long it is held");
+
+        // Disabling with Mute releases a held letter and stops its repeat.
+        var m = new Harness();
+        m.Run(1, 49, _ => S(l1: true));
+        m.Run(50, 200, _ => S(l1: true, up: true));
+        m.Run(201, 3300, _ => S(l1: true, up: true, mute: true));
+        Check(!m.Enabled && !m.IsHeld(w), "disabling with Mute releases a held letter");
+        Check(m.KeyDowns(w, m.KeyUpTime(w), 3300) == 0, "no repeat follows while disabled");
+    }
+
+    private static void VerifyModifiersStayIndependentOfHeldLetters() {
+        int w = Harness.Scan(PhysicalKey.W), shift = Harness.Scan(PhysicalKey.LShift), ctrl = Harness.Scan(PhysicalKey.LCtrl);
+        var (sx, sy) = At(135, 0.8);
+
+        // Left-stick Shift + held W, then let go of Shift, then push it again.
+        var g = new Harness();
+        g.Run(1, 49, _ => S(l1: true, lx: sx, ly: sy));
+        g.Run(50, 800, _ => S(l1: true, up: true, lx: sx, ly: sy));
+        int under = g.KeyDownsUnder(w, shift, true, 1, 800);
+        Check(under >= 3 && under == g.KeyDowns(w, 1, 800) && g.IsHeld(w) && g.IsHeld(shift) && g.KeyUps(shift, 1, 800) == 0,
+            "Shift+W: both stay down and every W repeat is under Shift");
+        g.Run(801, 1200, _ => S(l1: true, up: true));
+        Check(g.KeyUps(shift, 801, 810) == 1 && !g.IsHeld(shift), "letting go of the stick releases Shift at once, although W is held");
+        Check(g.KeyUps(w, 801, 1200) == 0 && g.IsHeld(w), "W is not interrupted");
+        Check(g.KeyDownsUnder(w, shift, false, 801, 1200) >= 10 && g.KeyDownsUnder(w, shift, true, 801, 1200) == 0,
+            "W keeps repeating, now lowercase");
+        g.Run(1201, 1400, _ => S(l1: true, up: true, lx: sx, ly: sy));
+        Check(g.IsHeld(shift) && g.KeyDownsUnder(w, shift, true, 1211, 1400) >= 5, "pushing Shift again makes the repeat uppercase again");
+        g.Run(1401, 1450, _ => S(l1: true, lx: sx, ly: sy));
+        Check(!g.IsHeld(w) && g.IsHeld(shift), "releasing W leaves the stick's Shift down");
+        g.Run(1451, 1500, _ => S(l1: true));
+        Check(!g.IsHeld(shift), "releasing the stick releases Shift");
+
+        // A Shift flicked within the 45 ms window still applies to the first W only.
+        var f = new Harness();
+        f.Run(1, 19, _ => S(l1: true, lx: sx, ly: sy));
+        f.Run(20, 30, _ => S(l1: true, up: true, lx: sx, ly: sy));
+        f.Run(31, 700, _ => S(l1: true, up: true));
+        var fw = f.KeyDownTimes(w);
+        Check(fw.Count >= 2 && fw[0] >= 65 && fw[0] <= 66 && f.KeyDownsUnder(w, shift, true, fw[0], fw[0]) == 1,
+            "a Shift bound in the 45 ms window still applies to the first W");
+        Check(!f.IsHeld(shift) && f.IsHeld(w) && f.KeyDownsUnder(w, shift, true, fw[0] + 1, 700) == 0,
+            "after the first W the bound Shift is up again and W repeats lowercase");
+
+        // Caps/Fn: the first W is uppercase, Caps/Fn ends, and the held W repeats lowercase.
+        var c = new Harness();
+        c.Run(1, 30, _ => S(l1: true, mute: true));
+        c.Run(31, 49, _ => S(l1: true));
+        Check(c.CapsFn, "a short Mute press arms Caps/Fn");
+        c.Run(50, 700, _ => S(l1: true, up: true));
+        var cw = c.KeyDownTimes(w);
+        Check(!c.CapsFn && cw.Count >= 2 && c.KeyDownsUnder(w, shift, true, cw[0], cw[0]) == 1,
+            "Caps/Fn: the first W is uppercase and Caps/Fn then ends");
+        Check(!c.IsHeld(shift) && c.IsHeld(w) && c.KeyDownsUnder(w, shift, true, cw[0] + 1, 700) == 0, "the held W then repeats lowercase");
+
+        // Home lock: the locked Ctrl wraps only the first W and is then released.
+        var (cx, cy) = At(212, 0.8);
+        var k = new Harness();
+        k.Run(1, 50, _ => S(lx: cx, ly: cy));
+        k.Run(51, 100, _ => S(lx: cx, ly: cy, home: true));
+        k.Run(101, 119, _ => S(lx: cx, ly: cy));
+        k.Run(120, 199, _ => S());
+        Check(k.IsHeld(ctrl), "a short Home press locks the collected Ctrl");
+        k.Run(200, 219, _ => S(l1: true));
+        k.Run(220, 900, _ => S(l1: true, up: true));
+        var kw = k.KeyDownTimes(w);
+        Check(kw.Count >= 2 && k.KeyDownsUnder(w, ctrl, true, kw[0], kw[0]) == 1, "the locked Ctrl applies to the first W");
+        Check(!k.IsHeld(ctrl) && k.IsHeld(w) && k.KeyDownsUnder(w, ctrl, true, kw[0] + 1, 900) == 0,
+            "the lock is consumed: Ctrl is released and the held W repeats plain");
+    }
+
+    private static void VerifyBaseKeysRepeatAndYieldToOtherLayers() {
+        int w = Harness.Scan(PhysicalKey.W), d = Harness.Scan(PhysicalKey.D), p = Harness.Scan(PhysicalKey.P), q = Harness.Scan(PhysicalKey.Q);
+        int arrowUp = Harness.Scan(PhysicalKey.ArrowUp), space = Harness.Scan(PhysicalKey.Space), tab = Harness.Scan(PhysicalKey.Tab);
+        int shift = Harness.Scan(PhysicalKey.LShift), ctrl = Harness.Scan(PhysicalKey.LCtrl);
+        var (sx, sy) = At(135, 0.8);
+
+        // The four Base face buttons keep their single press: held until release, no repeat.
+        var faces = new (PhysicalKey Key, Func<bool, ControllerState> State)[] {
+            (PhysicalKey.Tab, on => S(square: on)), (PhysicalKey.Escape, on => S(triangle: on)),
+            (PhysicalKey.Space, on => S(cross: on)), (PhysicalKey.Enter, on => S(circle: on)),
+        };
+        foreach (var face in faces) {
+            var f = new Harness();
+            int scan = Harness.Scan(face.Key);
+            f.Run(1, 49, _ => S());
+            f.Run(50, 2500, _ => face.State(true));
+            var fd = f.KeyDownTimes(scan);
+            Check(fd.Count == 1 && fd[0] >= 95 && fd[0] <= 96 && f.KeyUps(scan, 1, 2500) == 0 && f.IsHeld(scan),
+                $"Base {face.Key} goes down once at its decision and stays down without repeating");
+            f.Run(2501, 2550, _ => S());
+            Check(f.KeyUps(scan, 2501, 2501) == 1 && !f.IsHeld(scan) && f.KeyDowns(scan, 2501, 2550) == 0, $"releasing Base {face.Key} ends it");
+        }
+
+        // With a bound modifier a face button is the same single held press.
+        var sh = new Harness();
+        sh.Run(1, 49, _ => S(lx: sx, ly: sy));
+        sh.Run(50, 1000, _ => S(lx: sx, ly: sy, cross: true));
+        Check(sh.KeyDowns(space, 1, 1000) == 1 && sh.IsHeld(space) && sh.KeyDownWhileHeld(space, shift), "stick Shift + Space stays one held press");
+        sh.Run(1001, 1050, _ => S(lx: sx, ly: sy));
+        Check(!sh.IsHeld(space) && sh.KeyUps(space, 1001, 1001) == 1, "releasing Cross releases Space");
+
+        var (cx, cy) = At(212, 0.8);
+        var lk = new Harness();
+        lk.Run(1, 50, _ => S(lx: cx, ly: cy));
+        lk.Run(51, 100, _ => S(lx: cx, ly: cy, home: true));
+        lk.Run(101, 119, _ => S(lx: cx, ly: cy));
+        lk.Run(120, 199, _ => S());
+        lk.Run(200, 1200, _ => S(square: true));
+        Check(lk.KeyDowns(tab, 1, 1200) == 1 && lk.IsHeld(tab) && lk.IsHeld(ctrl) && lk.KeyDownWhileHeld(tab, ctrl),
+            "Home-locked Ctrl + Tab stays held with Ctrl until release, without repeating");
+        lk.Run(1201, 1250, _ => S());
+        Check(!lk.IsHeld(tab) && !lk.IsHeld(ctrl), "releasing Square releases Tab and the locked Ctrl");
+
+        // A held Base arrow is cancelled by a key from another layer (L1 Right = d).
+        var a = new Harness();
+        a.Run(1, 49, _ => S());
+        a.Run(50, 800, _ => S(up: true));
+        a.Run(801, 900, _ => S(l1: true, up: true));
+        Check(a.IsHeld(arrowUp) && a.KeyDowns(arrowUp, 801, 900) >= 1, "pressing L1 alone keeps the arrow held and repeating");
+        a.Run(901, 1100, _ => S(l1: true, up: true, right: true));
+        var dd = a.KeyDownTimes(d);
+        Check(dd.Count == 1 && dd[0] >= 946 && dd[0] <= 947 && a.KeyUps(arrowUp, dd[0], dd[0]) == 1 && !a.KeyDownWhileHeld(d, arrowUp),
+            "the L1 key cancels the arrow: ArrowUp goes up at D's decision, before D goes down");
+        Check(!a.IsHeld(arrowUp) && a.IsHeld(d) && a.KeyDowns(arrowUp, dd[0], 1100) == 0, "the arrow stops repeating and stays up");
+        a.Run(1101, 1300, _ => S(l1: true, up: true));
+        Check(!a.IsHeld(d) && a.KeyDowns(arrowUp, 1101, 1300) == 0 && a.KeyDowns(w, 1101, 1300) == 0, "with Up still held nothing comes back");
+        a.Run(1301, 1350, _ => S(l1: true));
+        a.Run(1351, 1500, _ => S(l1: true, up: true));
+        Check(a.KeyDowns(w, 1396, 1397) == 1 && a.KeyDowns(arrowUp, 1301, 1500) == 0, "pressing Up again in L1 is a new W");
+
+        // A held face button does not repeat, so another layer's key leaves it alone (R1 Right = p).
+        var sp = new Harness();
+        sp.Run(1, 49, _ => S());
+        sp.Run(50, 700, _ => S(cross: true));
+        sp.Run(701, 800, _ => S(r1: true, cross: true));
+        sp.Run(801, 1100, _ => S(r1: true, cross: true, right: true));
+        Check(sp.KeyDowns(p, 801, 1100) == 1 && sp.IsHeld(space) && sp.KeyUps(space, 1, 1100) == 0 && sp.KeyDowns(space, 1, 1100) == 1,
+            "an R1 key leaves a held Space down");
+        sp.Run(1101, 1150, _ => S(r1: true));
+        Check(!sp.IsHeld(space), "releasing Cross still releases Space");
+
+        // A bound-modifier arrow repeats as full pulses; another layer's key stops the pulses.
+        var bp = new Harness();
+        bp.Run(1, 49, _ => S(lx: sx, ly: sy));
+        bp.Run(50, 800, _ => S(lx: sx, ly: sy, up: true));
+        Check(bp.KeyDownsUnder(arrowUp, shift, true, 1, 800) >= 3 && !bp.IsHeld(arrowUp), "stick Shift + Up repeats as Shift+Up pulses");
+        bp.Run(801, 900, _ => S(lx: sx, ly: sy, l1: true, up: true));
+        bp.Run(901, 1400, _ => S(lx: sx, ly: sy, l1: true, up: true, square: true));
+        var qd = bp.KeyDownTimes(q);
+        Check(qd.Count >= 1 && qd[0] >= 946 && qd[0] <= 947 && bp.KeyDowns(arrowUp, qd[0], 1400) == 0, "the L1 key stops the Shift+Up pulses");
+        Check(bp.IsHeld(shift) && bp.KeyUps(shift, qd[0], 1400) == 0 && bp.KeyUps(arrowUp, qd[0], qd[0]) == 0,
+            "stopping the pulses releases nothing: the stick's Shift stays down");
+
+        // A face button held with a bound modifier is not repeating and keeps its hold.
+        var kh = new Harness();
+        kh.Run(1, 49, _ => S(lx: sx, ly: sy));
+        kh.Run(50, 700, _ => S(lx: sx, ly: sy, cross: true));
+        kh.Run(701, 800, _ => S(lx: sx, ly: sy, l1: true, cross: true));
+        kh.Run(801, 1100, _ => S(lx: sx, ly: sy, l1: true, cross: true, right: true));
+        Check(kh.KeyDowns(d, 801, 1100) == 1 && kh.IsHeld(space) && kh.KeyUps(space, 1, 1100) == 0,
+            "an L1 key leaves a Shift + Space hold alone");
+        kh.Run(1101, 1150, _ => S(lx: sx, ly: sy, l1: true));
+        Check(!kh.IsHeld(space), "releasing Cross still releases Space");
+    }
+
     private static ControllerState S(double rx = 0, double lx = 0, double ly = 0, bool mute = false, bool l1 = false,
-        bool square = false, bool cross = false, bool r3 = false, bool home = false, bool touchClick = false) =>
+        bool square = false, bool cross = false, bool r3 = false, bool home = false, bool touchClick = false,
+        bool up = false, bool right = false, bool r1 = false, bool triangle = false, bool circle = false) =>
         new ControllerState {
             Connected = true, RX = rx, LX = lx, LY = ly, Mute = mute, L1 = l1, Square = square, Cross = cross,
-            R3 = r3, Home = home, TouchClick = touchClick
+            R3 = r3, Home = home, TouchClick = touchClick, Up = up, Right = right, R1 = r1, Triangle = triangle, Circle = circle
         };
 
     // Stick coordinates for an angle measured like MapperForm.Sector (counter-clockwise from right, y down).
@@ -234,6 +495,23 @@ internal static class KeyLogicRegressionTests {
             _events.Where(e => e.Input.type == 0 && (e.Input.mi.dwFlags & flags) != 0).Select(e => e.Time).DefaultIfEmpty(-1).First();
         internal int KeyDowns(int scan, double from, double to) => CountKeys(scan, false, from, to);
         internal int KeyUps(int scan, double from, double to) => CountKeys(scan, true, from, to);
+        internal List<double> KeyDownTimes(int scan) =>
+            _events.Where(e => e.Input.type == 1 && ScanCode(e.Input) == scan && (e.Input.ki.dwFlags & 2) == 0).Select(e => e.Time).ToList();
+        internal double KeyUpTime(int scan) =>
+            _events.Where(e => e.Input.type == 1 && ScanCode(e.Input) == scan && (e.Input.ki.dwFlags & 2) != 0).Select(e => e.Time).DefaultIfEmpty(-1).First();
+        // Replays the output stream: KeyDowns of `scan` in [from, to] made while `modifier` was (or was not) down.
+        internal int KeyDownsUnder(int scan, int modifier, bool modifierDown, double from, double to) {
+            var held = new Dictionary<int, bool>();
+            int count = 0;
+            foreach (var e in _events.Where(e => e.Input.type == 1)) {
+                int s = ScanCode(e.Input);
+                bool up = (e.Input.ki.dwFlags & 2) != 0;
+                if (s == scan && !up && e.Time >= from && e.Time <= to &&
+                    (held.TryGetValue(modifier, out bool m) && m) == modifierDown) count++;
+                held[s] = !up;
+            }
+            return count;
+        }
         // Replays the output stream: was `modifier` down when `scan` was pressed?
         internal bool KeyDownWhileHeld(int scan, int modifier) {
             var held = new Dictionary<int, bool>();

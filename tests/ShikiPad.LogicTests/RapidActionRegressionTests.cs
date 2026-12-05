@@ -156,10 +156,12 @@ internal static class RapidActionRegressionTests {
         held.Step(164.99, State(Layer.R1, ActionButton.Down));
         Check(!held.Events.Any(e => e.Time > 145), "held second press cannot take the old layer-change fallback at 146 ms");
         held.Step(165, State(Layer.R1, ActionButton.Down));
-        held.AssertTap(165, Layer.R1, ActionButton.Down);
+        held.AssertHeldPress(165, Layer.R1, ActionButton.Down);
         held.Step(500, State(Layer.R1, ActionButton.Down));
+        Check(!held.Events.Any(e => e.Time > 165) && held.Held.Count == 1, "a held letter stays down without repeating before its 500 ms delay");
         held.Step(510, State(Layer.R1));
-        Check(!held.Events.Any(e => e.Time > 165) && held.Held.Count == 0, "character holds stay suppressed until release");
+        Check(held.Events.Count(e => e.Time > 165) == 1 && held.Events[^1].Time == 510 && held.Events[^1].Up && held.Held.Count == 0,
+            "the held letter is released exactly when its button is");
     }
 
     private static void VerifyRapidStickClicks() {
@@ -395,7 +397,7 @@ internal static class RapidActionRegressionTests {
             h.Step(100, State(Layer.R1));
             h.Step(100 + gap, State(Layer.R1L1, ActionButton.Down));
             h.Step(146 + gap, State(Layer.R1L1, ActionButton.Down));
-            h.AssertTap(146 + gap, gap <= 35 ? Layer.R1L1 : Layer.L1, ActionButton.Down);
+            h.AssertHeldPress(146 + gap, gap <= 35 ? Layer.R1L1 : Layer.L1, ActionButton.Down);
         }
         foreach (double gap in new[] { 15.0, 15.01 }) {
             var h = new Harness();
@@ -412,7 +414,7 @@ internal static class RapidActionRegressionTests {
             h.Step(110, State(Layer.R1, ActionButton.Down));
             h.Step(110 + body, new() { R1 = true, R2 = 1, Down = true });
             h.Step(180, new() { R1 = true, R2 = 1, Down = true });
-            h.AssertTap(180, body < 30 ? Layer.R2 : Layer.R1, ActionButton.Down);
+            h.AssertHeldPress(180, body < 30 ? Layer.R2 : Layer.R1, ActionButton.Down);
         }
         foreach (double body in new[] { 30.0, 30.01 }) {
             var h = new Harness();
@@ -420,7 +422,7 @@ internal static class RapidActionRegressionTests {
             h.Step(100, State(Layer.R1, ActionButton.Down));
             h.Step(100 + body, new() { R1 = true, R2 = 1, Down = true });
             h.Step(180, new() { R1 = true, R2 = 1, Down = true });
-            h.AssertTap(180, body <= 30 ? Layer.R2 : Layer.R1, ActionButton.Down);
+            h.AssertHeldPress(180, body <= 30 ? Layer.R2 : Layer.R1, ActionButton.Down);
         }
     }
 
@@ -536,6 +538,20 @@ internal static class RapidActionRegressionTests {
             StrokeEvent[] expected = ExpectedTap(Stroke(layer, button), ctrl);
             StrokeEvent[] actual = Events.Where(e => e.Time == now).Select(e => new StrokeEvent(e.Key, e.Up)).ToArray();
             Check(actual.SequenceEqual(expected), $"output at {now} follows {layer}/{button}; expected {string.Join(',', expected)}, actual {string.Join(',', actual)}");
+        }
+
+        // For a button still held at its deadline: a letter goes down and stays
+        // down like a keyboard key; any other output is still one virtual tap.
+        internal void AssertHeldPress(double now, Layer layer, ActionButton button) {
+            KeyStroke stroke = Stroke(layer, button);
+            if (stroke.Key < PhysicalKey.A || stroke.Key > PhysicalKey.Z) {
+                AssertTap(now, layer, button);
+                return;
+            }
+            StrokeEvent[] expected = ExpectedTap(stroke).Where(e => !e.Up).ToArray();
+            StrokeEvent[] actual = Events.Where(e => e.Time == now).Select(e => new StrokeEvent(e.Key, e.Up)).ToArray();
+            Check(actual.SequenceEqual(expected) && Held.Contains(expected[^1].Key),
+                $"held letter at {now} follows {layer}/{button} and stays down; expected {string.Join(',', expected)}, actual {string.Join(',', actual)}");
         }
     }
 }

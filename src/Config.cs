@@ -25,6 +25,9 @@ internal sealed class Config {
     public int RepeatIntervalMs = 12;
     public int BaseRepeatSlowIntervalMs = 120;
     public int BaseRepeatRampMs = 1500;
+    // A held letter repeats like a keyboard key (Windows default ~500 ms, ~30/s).
+    public int LetterRepeatDelayMs = 500;
+    public int LetterRepeatIntervalMs = 33;
     public int ActionLayerGraceMs = 40;
     public int ModifierBindingWindowMs = 45;
     public int ActionLayerPostGraceMs = 15;
@@ -83,6 +86,8 @@ internal sealed class Config {
         if (RepeatIntervalMs > BaseRepeatSlowIntervalMs) {
             throw new InvalidOperationException(nameof(RepeatIntervalMs) + " 不能大于 " + nameof(BaseRepeatSlowIntervalMs) + "。");
         }
+        RequireNonNegative(LetterRepeatDelayMs, nameof(LetterRepeatDelayMs));
+        RequirePositive(LetterRepeatIntervalMs, nameof(LetterRepeatIntervalMs));
         RequireNonNegative(ActionLayerGraceMs, nameof(ActionLayerGraceMs));
         RequireNonNegative(ModifierBindingWindowMs, nameof(ModifierBindingWindowMs));
         RequireNonNegative(ActionLayerPostGraceMs, nameof(ActionLayerPostGraceMs));

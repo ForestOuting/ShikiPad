@@ -1633,7 +1633,10 @@ internal sealed class MapperForm : Form {
                 hold.KeyIsDown = false;
 
                 if (!key.IsNone) {
-                    if (layer != Layer.Base || IsFunctionKey(key)) {
+                    CancelOtherLayerHolds(i, initialLayer);
+                    if (IsLetterKey(key.Key)) {
+                        PressHeldLetter(i, key, "Button " + ActionButtonName(i) + " letter", ref hold, initialLayer, now, initialAction.FnTranslated, 0);
+                    } else if (layer != Layer.Base || IsFunctionKey(key)) {
                         TapActionKey(i, key, "Button " + ActionButtonName(i) + " virtual tap", initialAction.FnTranslated);
                         hold.SuppressUntilRelease = true;
                     } else {
@@ -1666,6 +1669,13 @@ internal sealed class MapperForm : Form {
                 KeyStroke currentLayerKey = layerKey;
 
                 if (hold.Key != currentLayerKey) {
+                    if (!currentLayerKey.IsNone) CancelOtherLayerHolds(i, layer);
+                    if (IsLetterKey(currentLayerKey.Key)) {
+                        PressHeldLetter(i, currentLayerKey, "Button " + ActionButtonName(i) + " layer change letter", ref hold, layer, now, layerAction.FnTranslated, 0);
+                        _holds[i] = hold;
+                        _prevDown[i] = curr;
+                        continue;
+                    }
                     if (layer != Layer.Base || IsFunctionKey(currentLayerKey)) {
                         if (!currentLayerKey.IsNone) {
                             TapActionKey(i, currentLayerKey, "Button " + ActionButtonName(i) + " layer change virtual tap", layerAction.FnTranslated);
@@ -1810,6 +1820,19 @@ internal sealed class MapperForm : Form {
         hold.Pending = false;
         hold.PendingReady = false;
         hold.PendingReleased = false;
+        CancelOtherLayerHolds(index, resolvedLayer);
+        if (IsLetterKey(key.Key)) {
+            if (releasedPending) {
+                // A press released before its decision stays one complete tap,
+                // and like any newly pressed letter it ends another letter's repeat.
+                TapStickyActionKey(index, key, "Button " + ActionButtonName(index) + " virtual tap", action.FnTranslated, hold.PendingModifierMask);
+                StopOtherLetterRepeats(index);
+                hold = new ButtonHold();
+            } else {
+                PressHeldLetter(index, key, "Button " + ActionButtonName(index) + " letter", ref hold, resolvedLayer, now, action.FnTranslated, hold.PendingModifierMask);
+            }
+            return;
+        }
         if (resolvedLayer != Layer.Base || IsFunctionKey(key)) {
             TapStickyActionKey(index, key, "Button " + ActionButtonName(index) + " virtual tap", action.FnTranslated, hold.PendingModifierMask);
             if (releasedPending) {
@@ -2344,6 +2367,71 @@ internal sealed class MapperForm : Form {
         CompleteAction(fnTranslated, ClutchConsumer.ActionPosition);
     }
 
+    // A letter goes down and stays down while its button is held, then repeats
+    // like a keyboard key. Modifiers stay their own modules: modifiers bound in
+    // the 45 ms window, a Home lock and Caps/Fn's Shift wrap only this first
+    // KeyDown; the held letter and its repeats follow the live modifier keys.
+    private void PressHeldLetter(int index, KeyStroke key, string reason, ref ButtonHold hold, Layer keyLayer, double now, bool fnTranslated, int modifierMask) {
+        string source = ActionSource(index);
+        AcquireBoundModifiers(modifierMask, source);
+        _injector.CurrentSource = source;
+        _injector.CurrentReason = reason;
+        DebugSources("Source=" + source + " Button=" + ActionButtonName(index) + " Mode=Letter -> " + MappingEngine.KeyName(key) + "Down");
+        if (key.Shift) _injector.KeyDown(PhysicalKey.LShift);
+        _injector.KeyDown(key.Key);
+        if (key.Shift) _injector.KeyUp(PhysicalKey.LShift);
+        CompleteAction(fnTranslated, ClutchConsumer.ActionPosition);
+        ReleaseBoundModifiers(modifierMask, source);
+        StopOtherLetterRepeats(index);
+        hold.Key = KeyStroke.Of(key.Key);
+        hold.KeyLayer = keyLayer;
+        hold.KeyIsDown = true;
+        hold.StickyModifierMask = 0;
+        hold.RepeatEnabled = true;
+        hold.BoundRepeatPulse = false;
+        hold.KeyDownMs = now;
+        hold.RepeatStartedMs = now;
+        hold.NextRepeatMs = now + Math.Max(1, _config.LetterRepeatDelayMs);
+    }
+
+    // Like a keyboard, only the most recently pressed letter repeats; letters
+    // pressed earlier stay down but stop repeating, even after it is released.
+    private void StopOtherLetterRepeats(int index) {
+        for (int j = 0; j < _holds.Length; j++) {
+            if (j != index && _holds[j].KeyIsDown && IsLetterKey(_holds[j].Key.Key)) {
+                _holds[j].RepeatEnabled = false;
+            }
+        }
+    }
+
+    // A key from another layer takes over: a letter or Base arrow still held
+    // from an earlier layer goes up at once and, like a one-shot layer key,
+    // stays silent until its own button is released. Same-layer keys, sticks and
+    // the touchpad never get here; Base face buttons do not repeat and keep
+    // their hold.
+    private void CancelOtherLayerHolds(int index, Layer layer) {
+        for (int j = 0; j < _holds.Length; j++) {
+            ButtonHold held = _holds[j];
+            if (j == index || held.KeyLayer == layer || !IsCancellableHold(held)) continue;
+            if (held.KeyIsDown) {
+                ReleaseActionKey(j, held.Key, "Button " + ActionButtonName(j) + " cancelled by another layer");
+                ReleaseBoundModifiers(held.StickyModifierMask, ActionSource(j));
+            }
+            ButtonHold cancelled = new ButtonHold();
+            cancelled.Key = held.Key;
+            cancelled.KeyLayer = held.KeyLayer;
+            cancelled.SuppressUntilRelease = true;
+            _holds[j] = cancelled;
+        }
+    }
+
+    // Held letters (repeating or not), and repeating Base arrows, either held
+    // down or as bound-modifier pulses.
+    private static bool IsCancellableHold(ButtonHold held) {
+        if (IsLetterKey(held.Key.Key)) return held.KeyIsDown;
+        return held.KeyLayer == Layer.Base && held.RepeatEnabled && (held.KeyIsDown || held.BoundRepeatPulse);
+    }
+
     private void TapActionKey(int index, KeyStroke key, string reason, bool fnTranslated) {
         string source = ActionSource(index);
         string btn = ActionButtonName(index);
@@ -2404,7 +2492,9 @@ internal sealed class MapperForm : Form {
         }
 
         double heldMs = Math.Max(0.0, now - hold.RepeatStartedMs);
-        double interval = BaseRepeatIntervalMs(heldMs);
+        double interval = IsLetterKey(hold.Key.Key)
+            ? Math.Max(1, _config.LetterRepeatIntervalMs)
+            : BaseRepeatIntervalMs(heldMs);
         hold.NextRepeatMs = now + interval;
     }
 
