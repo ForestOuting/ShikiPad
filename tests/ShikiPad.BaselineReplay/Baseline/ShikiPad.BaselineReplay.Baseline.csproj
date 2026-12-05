@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Replays against the baseline source that scripts/compare_baseline.ps1
+       extracts into ..\.work\baseline (ignored by Git). -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>disable</Nullable>
+    <!-- Every release grants internals to ShikiPad.LogicTests, including old baselines. -->
+    <AssemblyName>ShikiPad.LogicTests</AssemblyName>
+    <InputBackend>Interception</InputBackend>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="..\Replay.cs" />
+    <ProjectReference Include="..\.work\baseline\ShikiPad.csproj" />
+  </ItemGroup>
+</Project>
