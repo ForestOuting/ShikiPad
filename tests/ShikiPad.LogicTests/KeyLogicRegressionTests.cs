@@ -9,6 +9,7 @@ internal static class KeyLogicRegressionTests {
     internal static void Run() {
         VerifyMuteLocksOnlyTheRightStick();
         VerifyHomeShortPressArmsCapsFnOrLocks();
+        VerifyHomeTapThenModifierIsPersistentLock();
         VerifyHomeLongPressSwitchesMouseTurbo();
         VerifyDefaultDecisionWindowIs40Ms();
         VerifyLongMuteDisablesUntilAnotherLongPress();
@@ -20,7 +21,7 @@ internal static class KeyLogicRegressionTests {
         VerifyBaseKeysRepeatAndYieldToOtherLayers();
         VerifyTouchpadDeleteAndBackspaceRepeat();
         VerifyKeyRepeatFollowsWindows();
-        Console.WriteLine("Key logic: Mute short/long presses, Home short press (Caps/Fn, lock) and long press (L3/R3 turbo), 40 ms decision, R3 freeze, left-stick hysteresis, Home lock ownership, held letters and Base keys passed.");
+        Console.WriteLine("Key logic: Mute short/long presses, Home short press (Caps/Fn, one-shot and persistent lock) and long press (L3/R3 turbo), 40 ms decision, R3 freeze, left-stick hysteresis, Home lock ownership, held letters and Base keys passed.");
     }
 
     private static void VerifyMuteLocksOnlyTheRightStick() {
@@ -93,16 +94,16 @@ internal static class KeyLogicRegressionTests {
         h.Run(1861, 1900, _ => S());
         Check(h.KeyDowns(f10, 1801, 1900) == 1 && h.KeyDowns(num0, 1801, 1900) == 0 && !h.CapsFn, "Caps/Fn turns 0 into F10 and then ends");
 
-        // A short press while Caps/Fn is on only ends it, even with a stick modifier pushed.
+        // A short press while Caps/Fn is on only ends it.
         var (cx, cy) = At(212, 0.8);
         h.Run(1901, 1901, _ => S(home: true));
         h.Run(1902, 1950, _ => S());
         Check(h.CapsFn, "Home arms Caps/Fn");
-        h.Run(1951, 1970, _ => S(lx: cx, ly: cy));
-        h.Run(1971, 1971, _ => S(lx: cx, ly: cy, home: true));
-        h.Run(1972, 2000, _ => S(lx: cx, ly: cy));
-        h.Run(2001, 2050, _ => S());
-        Check(!h.CapsFn && !h.IsHeld(ctrl), "a short Home press while Caps/Fn is on ends it and does not lock the stick modifier");
+        h.Run(1951, 1951, _ => S(home: true));
+        h.Run(1952, 2000, _ => S());
+        h.Run(2001, 2050, _ => S(lx: cx, ly: cy));
+        h.Run(2051, 2100, _ => S());
+        Check(!h.CapsFn && !h.IsHeld(ctrl), "a short Home press while Caps/Fn is on ends it; a stick Ctrl afterwards is plain");
 
         // With a stick modifier pushed when Home goes down, the short press locks it on release.
         var k = new Harness();
@@ -133,6 +134,83 @@ internal static class KeyLogicRegressionTests {
         u.Run(101, 110, _ => S(home: true));
         u.Run(111, 150, _ => S());
         Check(!u.IsHeld(ctrl) && !u.CapsFn, "a second short Home press ends the lock without arming Caps/Fn");
+    }
+
+    // A short Home press with no modifier arms Caps/Fn; if a left-stick modifier comes
+    // first, Home keeps its original meaning, the persistent lock: the modifiers stay
+    // held through any number of actions until the next short Home press.
+    private static void VerifyHomeTapThenModifierIsPersistentLock() {
+        int q = Harness.Scan(PhysicalKey.Q), z = Harness.Scan(PhysicalKey.Z);
+        int ctrl = Harness.Scan(PhysicalKey.LCtrl), shift = Harness.Scan(PhysicalKey.LShift);
+        var (cx, cy) = At(212, 0.8);
+        var (sx, sy) = At(135, 0.8);
+
+        var h = new Harness();
+        h.Run(1, 30, _ => S(home: true));
+        h.Run(31, 100, _ => S());
+        Check(h.CapsFn, "a short Home press arms Caps/Fn");
+        h.Run(101, 150, _ => S(lx: cx, ly: cy));
+        Check(!h.CapsFn && h.IsHeld(ctrl), "a stick Ctrl coming first ends Caps/Fn and starts the persistent lock");
+        h.Run(151, 200, _ => S());
+        Check(h.IsHeld(ctrl), "Ctrl stays held after the stick is let go");
+        h.Run(201, 250, _ => S(lx: sx, ly: sy));
+        h.Run(251, 300, _ => S());
+        Check(h.IsHeld(ctrl) && h.IsHeld(shift), "a Shift pushed later joins the lock: Ctrl and Shift stay held");
+
+        // L1 layer: Square = q, Cross = z. Every action gets the lock; none uses it up.
+        h.Run(301, 320, _ => S(l1: true));
+        h.Run(321, 360, _ => S(l1: true, square: true));
+        h.Run(361, 380, _ => S(l1: true));
+        h.Run(381, 420, _ => S(l1: true, cross: true));
+        h.Run(421, 500, _ => S());
+        Check(h.KeyDownWhileHeld(q, ctrl) && h.KeyDownWhileHeld(q, shift) && h.KeyDownWhileHeld(z, ctrl) && h.KeyDownWhileHeld(z, shift),
+            "every action is sent with the locked Ctrl + Shift");
+        Check(h.IsHeld(ctrl) && h.IsHeld(shift), "actions do not use the persistent lock up");
+        h.Run(501, 600, _ => S(l3: true));
+        h.Run(601, 650, _ => S());
+        Check(h.IsHeld(ctrl) && h.IsHeld(shift) && h.Mouse(MouseLeftDown, 501, 650) == 1, "an L3 click does not use it up either");
+        // Ending the lock while L3 is held: L3 keeps its bound Ctrl + Shift until it is released.
+        h.Run(651, 680, _ => S(l3: true));
+        h.Run(681, 700, _ => S(l3: true, home: true));
+        h.Run(701, 750, _ => S(l3: true));
+        Check(h.IsHeld(ctrl) && h.IsHeld(shift), "an L3 held while Home ends the lock keeps its bound Ctrl + Shift");
+        h.Run(751, 770, _ => S());
+        Check(!h.IsHeld(ctrl) && !h.IsHeld(shift) && !h.CapsFn, "the short Home press released the lock (without arming Caps/Fn) and L3's release lets go of the rest");
+
+        // A one-shot lock afterwards is used up as usual.
+        h.Run(771, 790, _ => S(lx: cx, ly: cy));
+        h.Run(791, 800, _ => S(lx: cx, ly: cy, home: true));
+        h.Run(801, 810, _ => S(lx: cx, ly: cy));
+        h.Run(811, 820, _ => S());
+        Check(h.IsHeld(ctrl), "a one-shot lock forms (Ctrl pushed, then Home)");
+        h.Run(821, 840, _ => S(l1: true));
+        h.Run(841, 880, _ => S(l1: true, square: true));
+        h.Run(881, 940, _ => S());
+        Check(!h.IsHeld(ctrl), "the next action uses the one-shot lock up");
+
+        // A letter coming first keeps Caps/Fn; after that a stick modifier is plain.
+        var c = new Harness();
+        c.Run(1, 30, _ => S(home: true));
+        c.Run(31, 49, _ => S(l1: true));
+        c.Run(50, 90, _ => S(l1: true, square: true));
+        c.Run(91, 120, _ => S(l1: true));
+        c.Run(121, 170, _ => S(lx: cx, ly: cy));
+        c.Run(171, 220, _ => S());
+        Check(c.KeyDownWhileHeld(q, shift) && !c.CapsFn && !c.IsHeld(ctrl),
+            "with a letter first Caps/Fn makes it Q, and a later stick Ctrl is released with the stick");
+
+        // As in the original logic, a stick modifier pushed while Home is held counts as
+        // first: the short press makes a one-shot lock, not Caps/Fn or the persistent lock.
+        var d = new Harness();
+        d.Run(1, 20, _ => S(home: true));
+        d.Run(21, 60, _ => S(home: true, lx: cx, ly: cy));
+        d.Run(61, 80, _ => S(lx: cx, ly: cy));
+        d.Run(81, 150, _ => S());
+        Check(d.IsHeld(ctrl) && !d.CapsFn, "Ctrl pushed while Home is held: the short press locks it, without Caps/Fn");
+        d.Run(151, 170, _ => S(l1: true));
+        d.Run(171, 210, _ => S(l1: true, square: true));
+        d.Run(211, 260, _ => S());
+        Check(d.KeyDownWhileHeld(q, ctrl) && !d.IsHeld(ctrl), "the next action uses that one-shot lock up");
     }
 
     private static void VerifyHomeLongPressSwitchesMouseTurbo() {
@@ -214,6 +292,19 @@ internal static class KeyLogicRegressionTests {
         b.Run(1551, 1850, _ => S(mute: true));
         b.Run(1851, 1900, _ => S());
         Check(b.Enabled && b.MouseTurbo && !b.CapsFn, "after a long Mute press re-enables, turbo is still on");
+
+        // A disconnect ends turbo and the right-stick lock, even while output is off.
+        b.Run(1901, 1950, _ => S(mute: true));
+        b.Run(1951, 2000, _ => S());
+        Check(b.RightStickLocked && b.MouseTurbo, "a short Mute press locks the right stick");
+        b.Run(2001, 2300, _ => S(mute: true));
+        b.Run(2301, 2350, _ => S());
+        Check(!b.Enabled, "a long Mute press disables");
+        b.Run(2351, 2400, _ => new ControllerState { Connected = false });
+        b.Run(2401, 2450, _ => S());
+        b.Run(2451, 2750, _ => S(mute: true));
+        b.Run(2751, 2800, _ => S());
+        Check(b.Enabled && !b.MouseTurbo && !b.RightStickLocked, "a disconnect while disabled still ends turbo and the right-stick lock");
     }
 
     // Shipped defaults: an action is decided 40 ms after its press (the modifier

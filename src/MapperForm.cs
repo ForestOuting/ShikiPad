@@ -50,7 +50,8 @@ internal sealed class MapperForm : Form {
     private bool _prevClutchActive;
     // Caps/Fn is armed by a short Home press with no left-stick modifier pushed.
     private bool _capsFnLayerActive;
-    // Left-stick modifiers pushed when Home went down; a short press locks them.
+    // Left-stick modifiers pushed when Home went down or while it is held; a
+    // short press locks them (one-shot).
     private int _homePressStickMask;
     // A long Home press switches L3/R3 turbo: held, they click repeatedly.
     private bool _mouseTurboActive;
@@ -64,6 +65,9 @@ internal sealed class MapperForm : Form {
     // The first action or L3/R3 press after a consumable Home lock forms owns
     // the locked modifiers; later presses must not also capture them.
     private bool _clutchLockClaimed;
+    // Home tapped with no modifier, then a left-stick modifier came before any
+    // Caps/Fn conversion: the original persistent lock, ended only by Home.
+    private bool _clutchLockPersistent;
     private bool _createKeyDown;
     private bool _optionsKeyDown;
     private bool _createPendingTap;
@@ -248,6 +252,7 @@ internal sealed class MapperForm : Form {
                 ReleaseRuntimeHolds();
                 _runtimeReleased = true;
             }
+            ClearModeSwitches();
             _prevMute = false;
             _mutePressHandled = false;
             _inputGeneration = s.InputGeneration;
@@ -267,7 +272,10 @@ internal sealed class MapperForm : Form {
         UpdateEmergency(s, now);
         InputDiagnostics.ObserveFrame(s, _enabled);
         if (!s.Connected || !_enabled) {
-            if (!s.Connected) _printedConnectedGuide = false;
+            if (!s.Connected) {
+                _printedConnectedGuide = false;
+                ClearModeSwitches();
+            }
             if (!_runtimeReleased) {
                 ReleaseRuntimeHolds();
                 _runtimeReleased = true;
@@ -340,14 +348,19 @@ internal sealed class MapperForm : Form {
 
     // Home: a short press acts when it is released. With a Home state on it only
     // ends that state; otherwise the left-stick modifiers pushed when Home went
-    // down are locked for the next action (one-shot), and with none it arms
-    // Caps/Fn. A long press only switches L3/R3 turbo on or off.
+    // down or while it was held are locked for the next action (one-shot), and with none it arms
+    // Caps/Fn, which a left-stick modifier pushed before any conversion turns
+    // into the persistent lock (UpdateLeftStick). A long press only switches
+    // L3/R3 turbo on or off.
     private void UpdateClutchButton(ControllerState s, double now) {
-        switch (_clutchButton.Update(s.Home, now, Math.Max(1, _config.HomeLongPressMs))) {
-            case HomeButtonEvent.Press:
-                _homePressStickMask = 0;
-                foreach (PhysicalKey key in _desiredLeftStickKeys) _homePressStickMask |= ModifierBindingBit(key);
-                break;
+        HomeButtonEvent homeEvent = _clutchButton.Update(s.Home, now, Math.Max(1, _config.HomeLongPressMs));
+        // As in the original Home logic, a stick modifier pushed when Home goes
+        // down or while it is held counts as "modifier first" (one-shot lock).
+        if (homeEvent == HomeButtonEvent.Press) _homePressStickMask = 0;
+        if (s.Home) {
+            foreach (PhysicalKey key in _desiredLeftStickKeys) _homePressStickMask |= ModifierBindingBit(key);
+        }
+        switch (homeEvent) {
             case HomeButtonEvent.LongPress:
                 _mouseTurboActive = !_mouseTurboActive;
                 _injector.CurrentSource = "Home";
@@ -357,6 +370,7 @@ internal sealed class MapperForm : Form {
                 if (_clutchButton.Toggled) {
                     _clutchButton.DeactivateToggle();
                     _clutchLockClaimed = false;
+                    _clutchLockPersistent = false;
                 } else if (_capsFnLayerActive) {
                     DeactivateCapsFnLayer("Home press Caps/Fn layer off");
                 } else if (_homePressStickMask != 0) {
@@ -372,8 +386,9 @@ internal sealed class MapperForm : Form {
         }
     }
 
+    // The persistent lock is never used up by an action; only Home ends it.
     private bool IsClutchLockConsumable() {
-        return _clutchButton.Toggled;
+        return _clutchButton.Toggled && !_clutchLockPersistent;
     }
 
     // Applied when an action position or L3/R3 press captures its modifiers.
@@ -467,6 +482,17 @@ internal sealed class MapperForm : Form {
         if (next != previous) {
             _leftDirection = next;
             _leftStickScroll.Reset();
+        }
+
+        // Caps/Fn armed by a short Home press, then a left-stick modifier comes
+        // first: Home keeps its original meaning instead. Caps/Fn ends and the
+        // lock becomes persistent - this modifier and every one pushed after it
+        // stay held through any number of actions until the next short Home press.
+        if (_capsFnLayerActive && !_clutchButton.Toggled && IsLeftStickModifierDirection(_leftDirection)) {
+            DeactivateCapsFnLayer("Left-stick modifier first: persistent Home lock");
+            _clutchButton.Toggled = true;
+            _clutchLockPersistent = true;
+            _clutchLockClaimed = false;
         }
 
         bool clutch = IsClutchActive();
@@ -2443,7 +2469,7 @@ internal sealed class MapperForm : Form {
 
     private void ReleaseClutchAfterAction(ClutchConsumer consumer) {
         if (!CanConsumeClutchToggle(consumer)) return;
-        if (_clutchButton.Toggled) {
+        if (_clutchButton.Toggled && !_clutchLockPersistent) {
             _clutchButton.DeactivateToggle();
             _clutchLockClaimed = false;
             ReleaseInactiveClutchModifiers();
@@ -2697,6 +2723,13 @@ internal sealed class MapperForm : Form {
         _prevMute = down;
     }
 
+    // A disconnect or reconnect ends the right-stick lock and L3/R3 turbo even
+    // while output is off (a Mute disable keeps them; see SetMappingEnabled).
+    private void ClearModeSwitches() {
+        _rightStickLocked = false;
+        _mouseTurboActive = false;
+    }
+
     private void SetMappingEnabled(bool enabled) {
         if (_enabled == enabled) return;
         _enabled = enabled;
@@ -2761,6 +2794,7 @@ internal sealed class MapperForm : Form {
         _r2Pressed = false;
         _clutchButton.Reset();
         _clutchLockClaimed = false;
+        _clutchLockPersistent = false;
         _prevClutchActive = false;
         _touchGesture.Reset();
         _touchGestureBlockedUntilRelease = false;

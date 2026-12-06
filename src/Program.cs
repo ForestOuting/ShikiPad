@@ -82,6 +82,7 @@ internal static class Program {
         WriteManualGradientLine(width, panelWidth, pad + "右摇杆      鼠标移动; L3 左键; R3 右键", blockWidth);
         WriteManualGradientLine(width, panelWidth, pad + "左摇杆      ↖ Shift; ↑/↓ 滚轮; ↗ Win; ↙ Ctrl; ↘ Alt", blockWidth);
         WriteManualGradientLine(width, panelWidth, pad + "Home        短按(松开时): 推着修饰键 -> 锁给下一个动作键; 否则 Caps/Fn", blockWidth);
+        WriteManualGradientLine(width, panelWidth, pad + "            Caps/Fn 后先推修饰键 -> 持续锁定, 再短按 Home 释放", blockWidth);
         WriteManualGradientLine(width, panelWidth, pad + "            长按 250 ms: L3/R3 连发开/关; 短按、长按各自再按一次解除", blockWidth);
         WriteManualGradientLine(width, panelWidth, pad + "触控板中区  按压 -> 真实 CapsLock", blockWidth);
         WriteManualGradientLine(width, panelWidth, pad + "触控板手势  起点四段判区，最终左区 / 右区; 单指 / 二指", blockWidth);
