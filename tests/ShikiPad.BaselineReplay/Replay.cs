@@ -22,6 +22,8 @@ using System.Text;
 //                                 so builds with different default windows compare.
 //   SHIKIPAD_REPLAY_SKIP_HOME_MUTE=1  keeps Home and Mute released, so builds whose
 //                                 Home/Mute rules differ compare on everything else.
+//   SHIKIPAD_REPLAY_SKIP_STICK_CHORD=1  keeps R3 up while L3 is down, so builds whose
+//                                 L3+R3 chord rules differ compare on everything else.
 static class Replay {
     private const BindingFlags PrivateInstance = BindingFlags.Instance | BindingFlags.NonPublic;
     private static readonly Type MapperType = typeof(MapperForm);
@@ -144,6 +146,7 @@ static class Replay {
     private static void Set(object mapper, string name, object value) => MapperType.GetField(name, PrivateInstance).SetValue(mapper, value);
 
     private static readonly bool SkipHomeMute = Environment.GetEnvironmentVariable("SHIKIPAD_REPLAY_SKIP_HOME_MUTE") == "1";
+    private static readonly bool SkipStickChord = Environment.GetEnvironmentVariable("SHIKIPAD_REPLAY_SKIP_STICK_CHORD") == "1";
 
     private sealed class Generator {
         private readonly Random _random;
@@ -187,7 +190,7 @@ static class Replay {
             s.Create = _create.At(t);
             s.Options = _options.At(t);
             s.L3 = _l3.At(t);
-            s.R3 = _r3.At(t);
+            s.R3 = _r3.At(t) && !(SkipStickChord && s.L3);
             Touch(t, s);
             return s;
         }
