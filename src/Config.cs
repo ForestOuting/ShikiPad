@@ -26,8 +26,9 @@ internal sealed class Config {
     // keyboard settings (repeat delay and repeat rate in Control Panel > Keyboard).
     public int KeyRepeatDelayMs = 0;
     public double KeyRepeatIntervalMs = 0.0;
-    public int ActionLayerGraceMs = 35;
-    public int ModifierBindingWindowMs = 35;
+    public int ActionLayerGraceMs = 40;
+    // Aligned with the layer grace: an action is decided 40 ms after its press.
+    public int ModifierBindingWindowMs = 40;
     public int ActionLayerPostGraceMs = 15;
     public int LayerTakeoverWindowMs = 30;
     public int LayerOccupancyCarryCutoffMs = 30;

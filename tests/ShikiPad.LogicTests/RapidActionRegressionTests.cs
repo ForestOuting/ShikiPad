@@ -57,7 +57,7 @@ internal static class RapidActionRegressionTests {
 
     private static void CheckSequence(string text,
         Dictionary<char, (Layer layer, ActionButton button)> positions, bool overlap) {
-        // Continuous typing runs at the default decision window (35 ms).
+        // Continuous typing runs at the default decision window (40 ms).
         var h = new Harness(defaultWindows: true);
         double decision = MapperForm.PendingActionDecisionDelayMs(new Config());
         var events = new List<(double time, Action<ControllerState> change)>();

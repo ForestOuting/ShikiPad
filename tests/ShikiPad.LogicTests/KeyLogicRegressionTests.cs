@@ -9,7 +9,7 @@ internal static class KeyLogicRegressionTests {
     internal static void Run() {
         VerifyMuteLocksOnlyTheRightStick();
         VerifyHomeArmsCapsFnOrLocksOnPress();
-        VerifyDefaultDecisionWindowIs35Ms();
+        VerifyDefaultDecisionWindowIs40Ms();
         VerifyLongMuteDisablesEverythingAndAnyPressRestores();
         VerifyR3FreezeStartsAtPhysicalPress();
         VerifyLeftStickSectorHysteresis();
@@ -19,7 +19,7 @@ internal static class KeyLogicRegressionTests {
         VerifyBaseKeysRepeatAndYieldToOtherLayers();
         VerifyTouchpadDeleteAndBackspaceRepeat();
         VerifyKeyRepeatFollowsWindows();
-        Console.WriteLine("Key logic: Mute right-stick lock/disable, Home Caps/Fn and lock, 35 ms decision, R3 freeze, left-stick hysteresis, Home lock ownership, held letters and Base keys passed.");
+        Console.WriteLine("Key logic: Mute right-stick lock/disable, Home Caps/Fn and lock, 40 ms decision, R3 freeze, left-stick hysteresis, Home lock ownership, held letters and Base keys passed.");
     }
 
     private static void VerifyMuteLocksOnlyTheRightStick() {
@@ -127,28 +127,29 @@ internal static class KeyLogicRegressionTests {
         Check(!u.IsHeld(ctrl) && !u.CapsFn, "a second Home press ends the lock without arming Caps/Fn");
     }
 
-    // Shipped defaults: an action is decided 35 ms after its press, a shoulder
-    // key up to 35 ms later still picks the layer, and a modifier flicked within
-    // the window applies to the first press.
-    private static void VerifyDefaultDecisionWindowIs35Ms() {
+    // Shipped defaults: an action is decided 40 ms after its press (the modifier
+    // window is aligned with the 40 ms layer grace), a shoulder key up to 40 ms
+    // later still picks the layer, and a modifier flicked within the window
+    // applies to the first press.
+    private static void VerifyDefaultDecisionWindowIs40Ms() {
         int arrowUp = Harness.Scan(PhysicalKey.ArrowUp), w = Harness.Scan(PhysicalKey.W), shift = Harness.Scan(PhysicalKey.LShift);
         var h = new Harness(defaultWindows: true);
         h.Run(1, 49, _ => S());
         h.Run(50, 200, _ => S(up: true));
         var ud = h.KeyDownTimes(arrowUp);
-        Check(ud.Count >= 1 && ud[0] >= 85 && ud[0] <= 86, $"by default Base Up goes down 35 ms after the press (at {(ud.Count > 0 ? ud[0] : -1)})");
+        Check(ud.Count >= 1 && ud[0] >= 90 && ud[0] <= 91, $"by default Base Up goes down 40 ms after the press (at {(ud.Count > 0 ? ud[0] : -1)})");
 
         var late = new Harness(defaultWindows: true);
         late.Run(1, 49, _ => S());
-        late.Run(50, 84, _ => S(up: true));
-        late.Run(85, 300, _ => S(up: true, l1: true));
-        Check(late.KeyDowns(w, 1, 300) == 1 && late.KeyDowns(arrowUp, 1, 300) == 0, "L1 pressed 35 ms after Up still makes it W");
+        late.Run(50, 89, _ => S(up: true));
+        late.Run(90, 300, _ => S(up: true, l1: true));
+        Check(late.KeyDowns(w, 1, 300) == 1 && late.KeyDowns(arrowUp, 1, 300) == 0, "L1 pressed 40 ms after Up still makes it W");
 
         var tooLate = new Harness(defaultWindows: true);
         tooLate.Run(1, 49, _ => S());
-        tooLate.Run(50, 85, _ => S(up: true));
-        tooLate.Run(86, 300, _ => S(up: true, l1: true));
-        Check(tooLate.KeyDowns(arrowUp, 1, 300) >= 1 && tooLate.KeyDowns(w, 1, 300) == 0, "L1 pressed 36 ms after Up is too late: Up stays an arrow");
+        tooLate.Run(50, 90, _ => S(up: true));
+        tooLate.Run(91, 300, _ => S(up: true, l1: true));
+        Check(tooLate.KeyDowns(arrowUp, 1, 300) >= 1 && tooLate.KeyDowns(w, 1, 300) == 0, "L1 pressed 41 ms after Up is too late: Up stays an arrow");
 
         var (sx, sy) = At(135, 0.8);
         var f = new Harness(defaultWindows: true);
@@ -157,8 +158,8 @@ internal static class KeyLogicRegressionTests {
         f.Run(60, 70, _ => S(up: true, lx: sx, ly: sy));
         f.Run(71, 300, _ => S(up: true));
         var fd = f.KeyDownTimes(arrowUp);
-        Check(fd.Count >= 1 && fd[0] >= 85 && fd[0] <= 86 && f.KeyDownsUnder(arrowUp, shift, true, fd[0], fd[0]) == 1 && !f.IsHeld(shift),
-            "a Shift flicked within the 35 ms window wraps the first Up and is released again");
+        Check(fd.Count >= 1 && fd[0] >= 90 && fd[0] <= 91 && f.KeyDownsUnder(arrowUp, shift, true, fd[0], fd[0]) == 1 && !f.IsHeld(shift),
+            "a Shift flicked within the 40 ms window wraps the first Up and is released again");
     }
 
     private static void VerifyLongMuteDisablesEverythingAndAnyPressRestores() {
@@ -652,7 +653,7 @@ internal static class KeyLogicRegressionTests {
                 return true;
             });
             // The timings below are written for 40 ms layer grace and a 45 ms modifier
-            // window; defaultWindows uses the shipped defaults (35 ms) instead.
+            // window; defaultWindows uses the shipped defaults (40/40 ms) instead.
             Set("_config", followWindows ? new Config()
                 : defaultWindows ? new Config { KeyRepeatDelayMs = 500, KeyRepeatIntervalMs = 1000.0 / 30.0 }
                 : new Config { KeyRepeatDelayMs = 500, KeyRepeatIntervalMs = 1000.0 / 30.0, ActionLayerGraceMs = 40, ModifierBindingWindowMs = 45 });
