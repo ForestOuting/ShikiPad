@@ -10,9 +10,9 @@ internal enum HomeButtonEvent {
     LongPress
 }
 
-// Home: a short press acts when it is released, a long press acts once when it
-// reaches the long-press time. Toggled is the one-shot modifier lock; Caps/Fn
-// and L3/R3 turbo are kept by the mapper.
+// Home: the press edge, a short press when it is released, and a long press
+// once it reaches the long-press time. Toggled is the modifier lock (one-shot or
+// persistent); Caps/Fn is kept by the mapper.
 internal sealed class ClutchButtonStateMachine {
     public bool Toggled;
 

@@ -48,13 +48,27 @@ internal sealed class MapperForm : Form {
     private bool _touchClickKeyDown;
     private double _touchClickNextRepeatMs;
     private bool _prevClutchActive;
-    // Caps/Fn is armed by a short Home press with no left-stick modifier pushed.
+    // Caps/Fn is armed by a Home press with no Home state on: a short press with
+    // no left-stick modifier pushed, or any long press.
     private bool _capsFnLayerActive;
+    // Long Home press with no stick modifier: a stick modifier pushed later
+    // becomes the persistent lock and Caps/Fn stays on with it.
+    private bool _capsFnKeepsStickModifiers;
+    // Long Home press with stick modifiers: Caps/Fn ends together with the
+    // one-shot lock, when the first action or L3/R3 uses it.
+    private bool _capsFnEndsWithClutchLock;
     // Left-stick modifiers pushed when Home went down or while it is held; a
-    // short press locks them (one-shot).
+    // short or long press locks them (one-shot).
     private int _homePressStickMask;
-    // A long Home press switches L3/R3 turbo: held, they click repeatedly.
+    // This Home press ended a Home state when it went down, so its release or
+    // long press does nothing more.
+    private bool _homePressEndedState;
+    // L3 and R3 held together for MouseTurboChordMs switch turbo: a stick
+    // button pressed afterwards clicks repeatedly while held.
     private bool _mouseTurboActive;
+    private bool _stickChordActive;
+    private bool _stickChordFired;
+    private double _stickChordStartMs;
     // A short Mute press stops the right stick moving the pointer.
     private bool _rightStickLocked;
     private bool _prevCreate;
@@ -65,7 +79,7 @@ internal sealed class MapperForm : Form {
     // The first action or L3/R3 press after a consumable Home lock forms owns
     // the locked modifiers; later presses must not also capture them.
     private bool _clutchLockClaimed;
-    // Home tapped with no modifier, then a left-stick modifier came before any
+    // Home pressed with no modifier, then a left-stick modifier came before any
     // Caps/Fn conversion: the original persistent lock, ended only by Home.
     private bool _clutchLockPersistent;
     private bool _createKeyDown;
@@ -303,6 +317,7 @@ internal sealed class MapperForm : Form {
 
         UpdateMouseButtons(s, now);
         FlushPendingMouseButtons(s, now);
+        UpdateStickClickChord(s, now);
         UpdateActionButtons(s, now);
         int wheelDelta = UpdateLeftStickScroll(s, deltaSec);
         int pointerX;
@@ -346,44 +361,68 @@ internal sealed class MapperForm : Form {
         return value <= release;
     }
 
-    // Home: a short press acts when it is released. With a Home state on it only
-    // ends that state; otherwise the left-stick modifiers pushed when Home went
-    // down or while it was held are locked for the next action (one-shot), and with none it arms
-    // Caps/Fn, which a left-stick modifier pushed before any conversion turns
-    // into the persistent lock (UpdateLeftStick). A long press only switches
-    // L3/R3 turbo on or off.
+    // Home. With a Home state on (any lock or Caps/Fn), pressing Home ends it at
+    // once, when it goes down, and that press does nothing more.
+    // Otherwise a short press acts when it is released: the left-stick modifiers
+    // pushed when Home went down or while it was held are locked for the next
+    // action (one-shot), and with none it arms Caps/Fn, which a left-stick
+    // modifier pushed before any conversion turns into the persistent lock
+    // (UpdateLeftStick). A long press acts once it is held to HomeLongPressMs and
+    // gives the lock and Caps/Fn together: with stick modifiers pushed, a one-shot
+    // lock plus Caps/Fn, both used up by the first action or L3/R3; with none,
+    // Caps/Fn that a stick modifier pushed later joins as the persistent lock
+    // without ending it.
     private void UpdateClutchButton(ControllerState s, double now) {
         HomeButtonEvent homeEvent = _clutchButton.Update(s.Home, now, Math.Max(1, _config.HomeLongPressMs));
+        if (homeEvent == HomeButtonEvent.Press) {
+            _homePressStickMask = 0;
+            _homePressEndedState = _clutchButton.Toggled || _capsFnLayerActive;
+            if (_homePressEndedState) EndHomeStates("Home press ends the Home state");
+        }
         // As in the original Home logic, a stick modifier pushed when Home goes
         // down or while it is held counts as "modifier first" (one-shot lock).
-        if (homeEvent == HomeButtonEvent.Press) _homePressStickMask = 0;
         if (s.Home) {
             foreach (PhysicalKey key in _desiredLeftStickKeys) _homePressStickMask |= ModifierBindingBit(key);
         }
+        if (_homePressEndedState) return;
         switch (homeEvent) {
             case HomeButtonEvent.LongPress:
-                _mouseTurboActive = !_mouseTurboActive;
-                _injector.CurrentSource = "Home";
-                _injector.CurrentReason = _mouseTurboActive ? "L3/R3 turbo on" : "L3/R3 turbo off";
+                if (_homePressStickMask != 0) {
+                    LockHomePressModifiers();
+                    ActivateCapsFnLayer("Home long press");
+                    _capsFnEndsWithClutchLock = true;
+                } else {
+                    ActivateCapsFnLayer("Home long press");
+                    _capsFnKeepsStickModifiers = true;
+                }
                 break;
             case HomeButtonEvent.ShortPress:
-                if (_clutchButton.Toggled) {
-                    _clutchButton.DeactivateToggle();
-                    _clutchLockClaimed = false;
-                    _clutchLockPersistent = false;
-                } else if (_capsFnLayerActive) {
-                    DeactivateCapsFnLayer("Home press Caps/Fn layer off");
-                } else if (_homePressStickMask != 0) {
-                    _clutchButton.Toggled = true;
-                    _clutchLockClaimed = false;
-                    foreach (PhysicalKey key in ModifierBindingKeys()) {
-                        if ((_homePressStickMask & ModifierBindingBit(key)) != 0) AccumulateLeftStickKey(key);
-                    }
+                if (_homePressStickMask != 0) {
+                    LockHomePressModifiers();
                 } else {
                     ActivateCapsFnLayer("Home");
                 }
                 break;
         }
+    }
+
+    private void LockHomePressModifiers() {
+        _clutchButton.Toggled = true;
+        _clutchLockClaimed = false;
+        foreach (PhysicalKey key in ModifierBindingKeys()) {
+            if ((_homePressStickMask & ModifierBindingBit(key)) != 0) AccumulateLeftStickKey(key);
+        }
+    }
+
+    // The locked keys go up in UpdateLeftStick this same tick, apart from the
+    // one the stick is still pushing; an L3/R3 still held keeps its bound ones.
+    private void EndHomeStates(string reason) {
+        if (_clutchButton.Toggled) {
+            _clutchButton.DeactivateToggle();
+            _clutchLockClaimed = false;
+            _clutchLockPersistent = false;
+        }
+        DeactivateCapsFnLayer(reason);
     }
 
     // The persistent lock is never used up by an action; only Home ends it.
@@ -484,12 +523,13 @@ internal sealed class MapperForm : Form {
             _leftStickScroll.Reset();
         }
 
-        // Caps/Fn armed by a short Home press, then a left-stick modifier comes
-        // first: Home keeps its original meaning instead. Caps/Fn ends and the
-        // lock becomes persistent - this modifier and every one pushed after it
-        // stay held through any number of actions until the next short Home press.
+        // Caps/Fn armed by Home, then a left-stick modifier comes first: the lock
+        // becomes persistent - this modifier and every one pushed after it stay
+        // held through any number of actions until the next Home press. After a
+        // short press Home keeps its original meaning and Caps/Fn ends; after a
+        // long press Caps/Fn stays on for one conversion with the lock.
         if (_capsFnLayerActive && !_clutchButton.Toggled && IsLeftStickModifierDirection(_leftDirection)) {
-            DeactivateCapsFnLayer("Left-stick modifier first: persistent Home lock");
+            if (!_capsFnKeepsStickModifiers) DeactivateCapsFnLayer("Left-stick modifier first: persistent Home lock");
             _clutchButton.Toggled = true;
             _clutchLockPersistent = true;
             _clutchLockClaimed = false;
@@ -2472,6 +2512,7 @@ internal sealed class MapperForm : Form {
         if (_clutchButton.Toggled && !_clutchLockPersistent) {
             _clutchButton.DeactivateToggle();
             _clutchLockClaimed = false;
+            if (_capsFnEndsWithClutchLock) DeactivateCapsFnLayer("Home long press lock used");
             ReleaseInactiveClutchModifiers();
         }
     }
@@ -2595,7 +2636,35 @@ internal sealed class MapperForm : Form {
         if (hold.Turbo && physicallyDown) UpdateMouseTurbo(button, name, ref hold, now);
     }
 
-    // Turbo (switched by a long Home press): while L3/R3 stays held the button
+    // L3 and R3 are independent mouse buttons; held together for MouseTurboChordMs
+    // they switch turbo once. Whatever they already sent stands; from then on
+    // both stay silent (a button still down goes up now) until each is released,
+    // and only a new press clicks with the new turbo setting.
+    private void UpdateStickClickChord(ControllerState s, double now) {
+        if (!s.L3 || !s.R3) {
+            _stickChordActive = false;
+            return;
+        }
+        if (!_stickChordActive) {
+            _stickChordActive = true;
+            _stickChordFired = false;
+            _stickChordStartMs = now;
+        }
+        if (_stickChordFired || now - _stickChordStartMs < Math.Max(1, _config.MouseTurboChordMs)) return;
+        _stickChordFired = true;
+        _mouseTurboActive = !_mouseTurboActive;
+        _injector.CurrentSource = "StickChord";
+        _injector.CurrentReason = _mouseTurboActive ? "L3/R3 turbo on" : "L3/R3 turbo off";
+        SilenceStickClick(0, "L3", ref _leftMouseButton);
+        SilenceStickClick(1, "R3", ref _rightMouseButton);
+    }
+
+    private void SilenceStickClick(int button, string name, ref MouseButtonHold hold) {
+        if (hold.Presses != null) hold.Presses.Clear();
+        if (hold.OutputDown || hold.Turbo) ReleaseMouseButton(button, name + " turbo chord", ref hold);
+    }
+
+    // Turbo (switched by holding L3 and R3 together): while L3/R3 stays held the button
     // goes down and up every MouseTurboIntervalMs, half the time down; the first
     // click still waits for the binding window. Bound modifiers stay held for
     // the whole burst and are released with the stick button.
@@ -2690,9 +2759,13 @@ internal sealed class MapperForm : Form {
         _injector.CurrentSource = source;
         _injector.CurrentReason = "Caps/Fn layer on";
         _capsFnLayerActive = true;
+        _capsFnKeepsStickModifiers = false;
+        _capsFnEndsWithClutchLock = false;
     }
 
     private void DeactivateCapsFnLayer(string reason) {
+        _capsFnKeepsStickModifiers = false;
+        _capsFnEndsWithClutchLock = false;
         if (!_capsFnLayerActive) return;
         _injector.CurrentSource = "CapsFnLayer";
         _injector.CurrentReason = reason;
@@ -2705,42 +2778,41 @@ internal sealed class MapperForm : Form {
             _mutePressHandled = false;
             return;
         }
-        // Like Home, the short and the long press each switch only their own
-        // state. A long press (held to MuteLongPressMs) switches all controller
-        // output off or back on, so only a long press undoes it. A short press
-        // (released before that) switches the right-stick lock when it is
-        // released; while output is off it does nothing.
+        // A long press (held to MuteLongPressMs) switches all controller output
+        // off. While output is off, the next press switches it back on at once,
+        // when it goes down, and does nothing more; everything starts clean
+        // (the disable already released every state). A short press (released
+        // before MuteLongPressMs) switches the right-stick lock when it is released.
         bool down = s.Mute;
         if (down && !_prevMute) {
             _muteDownMs = now;
             _mutePressHandled = false;
+            if (!_enabled) {
+                _mutePressHandled = true;
+                SetMappingEnabled(true);
+            }
         } else if (down && !_mutePressHandled && now - _muteDownMs >= Math.Max(1, _config.MuteLongPressMs)) {
             _mutePressHandled = true;
-            SetMappingEnabled(!_enabled);
+            SetMappingEnabled(false);
         } else if (!down && _prevMute && !_mutePressHandled && _enabled) {
             _rightStickLocked = !_rightStickLocked;
         }
         _prevMute = down;
     }
 
-    // A disconnect or reconnect ends the right-stick lock and L3/R3 turbo even
-    // while output is off (a Mute disable keeps them; see SetMappingEnabled).
+    // A disconnect or reconnect ends the right-stick lock and L3/R3 turbo.
     private void ClearModeSwitches() {
         _rightStickLocked = false;
         _mouseTurboActive = false;
     }
 
+    // Disabling releases every held input and ends every state (Home lock,
+    // Caps/Fn, right-stick lock, L3/R3 turbo), so mapping comes back clean.
     private void SetMappingEnabled(bool enabled) {
         if (_enabled == enabled) return;
         _enabled = enabled;
         if (!enabled) {
-            // The right-stick lock and L3/R3 turbo are switched only by their own
-            // presses, so they are still on when a long Mute press re-enables.
-            bool rightStickLocked = _rightStickLocked;
-            bool mouseTurbo = _mouseTurboActive;
             ReleaseRuntimeHolds();
-            _rightStickLocked = rightStickLocked;
-            _mouseTurboActive = mouseTurbo;
             _runtimeReleased = true;
         }
     }
@@ -2765,7 +2837,10 @@ internal sealed class MapperForm : Form {
         DeactivateCapsFnLayer("Runtime release Caps/Fn layer");
         _rightStickLocked = false;
         _mouseTurboActive = false;
+        _stickChordActive = false;
+        _stickChordFired = false;
         _homePressStickMask = 0;
+        _homePressEndedState = false;
         for (int i = 0; i < _holds.Length; i++) _holds[i] = new ButtonHold();
         for (int i = 0; i < _prevDown.Length; i++) _prevDown[i] = false;
         _prevL1 = false;

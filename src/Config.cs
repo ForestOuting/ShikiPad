@@ -46,13 +46,16 @@ internal sealed class Config {
     public int TouchGestureDesktopRepeatIntervalMs = 550;
     public int TouchGestureSideConfirmedWidth = 550;
     public int R3FreezeMs = 60;
-    // Home: a press this long switches L3/R3 turbo; a shorter press is the
-    // one-shot lock or Caps/Fn.
+    // Home: a press this long gives the lock and Caps/Fn together; a shorter
+    // press is the one-shot lock or Caps/Fn. With a Home state on, any press ends it.
     public int HomeLongPressMs = 250;
+    // L3 and R3 held together this long switch L3/R3 turbo on or off.
+    public int MouseTurboChordMs = 250;
     // L3/R3 turbo: one click per interval (5 a second) while the stick button is held.
     public int MouseTurboIntervalMs = 200;
-    // Mute: a press this long switches all controller output off or back on;
-    // a shorter press switches the right-stick lock. Each undoes only itself.
+    // Mute: a press this long switches all controller output off, and the next
+    // press switches it back on with every state cleared; a shorter press
+    // switches the right-stick lock.
     public int MuteLongPressMs = 250;
 
     public void Validate() {
@@ -117,6 +120,7 @@ internal sealed class Config {
         }
         RequireNonNegative(R3FreezeMs, nameof(R3FreezeMs));
         RequirePositive(HomeLongPressMs, nameof(HomeLongPressMs));
+        RequirePositive(MouseTurboChordMs, nameof(MouseTurboChordMs));
         RequirePositive(MouseTurboIntervalMs, nameof(MouseTurboIntervalMs));
         RequirePositive(MuteLongPressMs, nameof(MuteLongPressMs));
     }

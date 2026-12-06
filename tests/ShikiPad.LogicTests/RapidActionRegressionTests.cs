@@ -200,9 +200,9 @@ internal static class RapidActionRegressionTests {
     }
 
     private static void VerifyMutePressBoundary() {
-        // Mute, like Home: a short press (released before 250 ms) switches the
-        // right-stick lock when it is released; a long press (held to 250 ms)
-        // switches all controller output off or back on. Each undoes only itself.
+        // Mute: a short press (released before 250 ms) switches the right-stick
+        // lock when it is released; a long press (held to 250 ms) switches all
+        // controller output off, and the next press switches it back on.
         foreach (double duration in new[] { 249.99, 250, 300 }) {
             var h = new Harness();
             h.MuteStep(100, true);
@@ -224,19 +224,15 @@ internal static class RapidActionRegressionTests {
         held.MuteStep(400, false);
         Check(!Enabled() && !Locked() && !CapsFn(), "releasing the long press changes nothing more");
 
-        // Disabled: only another long press re-enables; a short press does nothing.
+        // Disabled: the next press re-enables as soon as it goes down, short or
+        // long, and does nothing more.
         held.MuteStep(500, true);
-        Check(!Enabled(), "pressing Mute while disabled does not re-enable on the press");
-        held.MuteStep(550, false);
-        Check(!Enabled() && !Locked(), "a short press while disabled does nothing, not even the right-stick lock");
-        held.MuteStep(600, true);
-        held.MuteStep(849, true);
-        Check(!Enabled(), "249 ms into the press mapping is still disabled");
-        held.MuteStep(850, true);
-        Check(Enabled(), "a 250 ms hold re-enables mapping while still held");
-        held.MuteStep(1000, true);
-        held.MuteStep(1100, false);
-        Check(Enabled() && !Locked(), "holding on and releasing it changes nothing more");
+        Check(Enabled() && !Locked(), "pressing Mute while disabled re-enables on the press");
+        held.MuteStep(749, true);
+        held.MuteStep(800, true);
+        Check(Enabled(), "holding that press past 250 ms does not disable again");
+        held.MuteStep(850, false);
+        Check(Enabled() && !Locked(), "its release does not switch the right-stick lock");
 
         // Right-stick lock: switched by short presses only, on their release.
         held.MuteStep(1200, true);
@@ -247,25 +243,18 @@ internal static class RapidActionRegressionTests {
         held.MuteStep(1350, false);
         Check(Enabled() && !Locked(), "another short press ends the lock");
 
-        // Short, then long: the long press disables everything; the right-stick
-        // lock stays on underneath until a short press ends it.
+        // Short, then long: the long press disables everything, right-stick lock
+        // included, and a short press afterwards re-enables with nothing left on.
         held.MuteStep(1400, true);
         held.MuteStep(1450, false);
         Check(Locked(), "a short press locks the right stick");
         held.MuteStep(1500, true);
         held.MuteStep(1750, true);
-        Check(!Enabled(), "a long press while the right stick is locked disables everything");
+        Check(!Enabled() && !Locked(), "a long press while the right stick is locked disables everything");
         held.MuteStep(1800, false);
         held.MuteStep(1900, true);
         held.MuteStep(1950, false);
-        Check(!Enabled(), "a short press does not undo the long press");
-        held.MuteStep(2000, true);
-        held.MuteStep(2250, true);
-        held.MuteStep(2300, false);
-        Check(Enabled() && Locked(), "a long press re-enables, and the right-stick lock is still on");
-        held.MuteStep(2400, true);
-        held.MuteStep(2450, false);
-        Check(Enabled() && !Locked(), "a short press then ends the right-stick lock");
+        Check(Enabled() && !Locked(), "a short press re-enables, and the right-stick lock is gone");
 
         // Mute leaves a Caps/Fn armed by Home alone.
         held.Call("ActivateCapsFnLayer", "Home");

@@ -10,9 +10,11 @@ internal static class KeyLogicRegressionTests {
         VerifyMuteLocksOnlyTheRightStick();
         VerifyHomeShortPressArmsCapsFnOrLocks();
         VerifyHomeTapThenModifierIsPersistentLock();
-        VerifyHomeLongPressSwitchesMouseTurbo();
+        VerifyHomeLongPressLocksWithCapsFn();
+        VerifyHomePressEndsHomeStatesAtOnce();
+        VerifyStickChordSwitchesMouseTurbo();
         VerifyDefaultDecisionWindowIs40Ms();
-        VerifyLongMuteDisablesUntilAnotherLongPress();
+        VerifyLongMuteDisablesUntilTheNextPress();
         VerifyR3FreezeStartsAtPhysicalPress();
         VerifyLeftStickSectorHysteresis();
         VerifyHomeLockGoesOnlyToFirstAction();
@@ -21,7 +23,7 @@ internal static class KeyLogicRegressionTests {
         VerifyBaseKeysRepeatAndYieldToOtherLayers();
         VerifyTouchpadDeleteAndBackspaceRepeat();
         VerifyKeyRepeatFollowsWindows();
-        Console.WriteLine("Key logic: Mute short/long presses, Home short press (Caps/Fn, one-shot and persistent lock) and long press (L3/R3 turbo), 40 ms decision, R3 freeze, left-stick hysteresis, Home lock ownership, held letters and Base keys passed.");
+        Console.WriteLine("Key logic: Mute short/long presses and clean re-enable, Home short press (Caps/Fn, one-shot and persistent lock), long press (lock + Caps/Fn) and press-to-end, L3+R3 turbo switch, 40 ms decision, R3 freeze, left-stick hysteresis, Home lock ownership, held letters and Base keys passed.");
     }
 
     private static void VerifyMuteLocksOnlyTheRightStick() {
@@ -94,7 +96,7 @@ internal static class KeyLogicRegressionTests {
         h.Run(1861, 1900, _ => S());
         Check(h.KeyDowns(f10, 1801, 1900) == 1 && h.KeyDowns(num0, 1801, 1900) == 0 && !h.CapsFn, "Caps/Fn turns 0 into F10 and then ends");
 
-        // A short press while Caps/Fn is on only ends it.
+        // Pressing Home while Caps/Fn is on only ends it.
         var (cx, cy) = At(212, 0.8);
         h.Run(1901, 1901, _ => S(home: true));
         h.Run(1902, 1950, _ => S());
@@ -125,7 +127,7 @@ internal static class KeyLogicRegressionTests {
         r.Run(101, 200, _ => S());
         Check(r.IsHeld(ctrl) && !r.CapsFn, "the Ctrl pushed when Home went down is locked when Home is released");
 
-        // A short press while locked only ends the lock.
+        // Pressing Home while locked only ends the lock.
         var u = new Harness();
         u.Run(1, 50, _ => S(lx: cx, ly: cy));
         u.Run(51, 60, _ => S(lx: cx, ly: cy, home: true));
@@ -213,98 +215,223 @@ internal static class KeyLogicRegressionTests {
         Check(d.KeyDownWhileHeld(q, ctrl) && !d.IsHeld(ctrl), "the next action uses that one-shot lock up");
     }
 
-    private static void VerifyHomeLongPressSwitchesMouseTurbo() {
-        int ctrl = Harness.Scan(PhysicalKey.LCtrl), shift = Harness.Scan(PhysicalKey.LShift);
-        var (cx, cy) = At(212, 0.8);
+    // A long Home press (250 ms, acting while still held) gives the lock and
+    // Caps/Fn together. With a stick modifier pushed: a one-shot lock plus
+    // Caps/Fn, both used up by the first action. With none: Caps/Fn, and a stick
+    // modifier pushed afterwards becomes the persistent lock without ending it.
+    private static void VerifyHomeLongPressLocksWithCapsFn() {
+        int shift = Harness.Scan(PhysicalKey.LShift), ctrl = Harness.Scan(PhysicalKey.LCtrl);
+        int f4 = Harness.Scan(PhysicalKey.F4), num4 = Harness.Scan(PhysicalKey.Num4), arrowUp = Harness.Scan(PhysicalKey.ArrowUp);
         var (sx, sy) = At(135, 0.8);
+        var (cx, cy) = At(212, 0.8);
 
-        // A long Home press (250 ms) switches L3/R3 turbo while still held; it neither locks nor arms Caps/Fn.
+        // Shift pushed, then a long press: R1 + L1 + Up (4) becomes Shift + F4, then both end.
+        var a = new Harness();
+        a.Run(1, 50, _ => S(lx: sx, ly: sy));
+        a.Run(51, 300, _ => S(lx: sx, ly: sy, home: true));
+        Check(!a.CapsFn && !a.MouseTurbo, "249 ms into the Home press nothing is armed yet");
+        a.Run(301, 301, _ => S(lx: sx, ly: sy, home: true));
+        Check(a.CapsFn && a.IsHeld(shift) && !a.MouseTurbo, "a 250 ms Home hold with Shift pushed locks Shift and arms Caps/Fn while still held");
+        a.Run(302, 350, _ => S(lx: sx, ly: sy, home: true));
+        a.Run(351, 400, _ => S());
+        Check(a.CapsFn && a.IsHeld(shift), "releasing the long press changes nothing; Shift stays locked after the stick is let go");
+        a.Run(401, 420, _ => S(r1: true, l1: true));
+        a.Run(421, 460, _ => S(r1: true, l1: true, up: true));
+        a.Run(461, 560, _ => S());
+        Check(a.KeyDowns(f4, 401, 560) == 1 && a.KeyDowns(num4, 401, 560) == 0 && a.KeyDownWhileHeld(f4, shift),
+            "with Shift locked and Caps/Fn on, 4 is sent as Shift + F4");
+        Check(!a.CapsFn && !a.IsHeld(shift), "that one action uses the lock and Caps/Fn up together");
+
+        // The first action uses both up even when Caps/Fn does not convert it (Base Up).
+        var b = new Harness();
+        b.Run(1, 50, _ => S(lx: sx, ly: sy));
+        b.Run(51, 310, _ => S(lx: sx, ly: sy, home: true));
+        b.Run(311, 400, _ => S());
+        Check(b.CapsFn && b.IsHeld(shift), "the long press locks Shift and arms Caps/Fn");
+        b.Run(401, 440, _ => S(up: true));
+        b.Run(441, 500, _ => S());
+        Check(b.KeyDownWhileHeld(arrowUp, shift) && !b.CapsFn && !b.IsHeld(shift),
+            "Base Up is sent with Shift and ends the lock and Caps/Fn together");
+
+        // No stick modifier: Caps/Fn, then a stick Shift becomes the persistent lock and Caps/Fn stays on.
+        var c = new Harness();
+        c.Run(1, 250, _ => S(home: true));
+        Check(!c.CapsFn, "249 ms into the Home press Caps/Fn is still off");
+        c.Run(251, 260, _ => S(home: true));
+        c.Run(261, 300, _ => S());
+        Check(c.CapsFn && !c.IsHeld(shift) && !c.MouseTurbo, "a long press with no stick modifier arms Caps/Fn");
+        c.Run(301, 350, _ => S(lx: sx, ly: sy));
+        c.Run(351, 400, _ => S());
+        Check(c.CapsFn && c.IsHeld(shift), "a stick Shift afterwards becomes the persistent lock and Caps/Fn stays on");
+        c.Run(401, 420, _ => S(r1: true, l1: true));
+        c.Run(421, 460, _ => S(r1: true, l1: true, up: true));
+        c.Run(461, 560, _ => S());
+        Check(c.KeyDowns(f4, 401, 560) == 1 && c.KeyDowns(num4, 401, 560) == 0 && c.KeyDownWhileHeld(f4, shift),
+            "4 is sent as Shift + F4");
+        Check(!c.CapsFn && c.IsHeld(shift), "the conversion ends Caps/Fn and Shift stays held");
+        c.Run(561, 580, _ => S(r1: true, l1: true));
+        c.Run(581, 620, _ => S(r1: true, l1: true, up: true));
+        c.Run(621, 700, _ => S());
+        Check(c.KeyDowns(num4, 561, 700) == 1 && c.KeyDowns(f4, 561, 700) == 0 && c.KeyDownWhileHeld(num4, shift) && c.IsHeld(shift),
+            "the next 4 is plain, still with the persistent Shift");
+        c.Run(701, 701, _ => S(home: true));
+        Check(!c.IsHeld(shift) && !c.CapsFn, "Home going down ends the persistent lock at once");
+        c.Run(702, 1000, _ => S(home: true));
+        c.Run(1001, 1050, _ => S());
+        Check(!c.IsHeld(shift) && !c.CapsFn, "held past 250 ms and released, the press that ended the lock does nothing more");
+
+        // Without a stick modifier a letter first is still just one uppercase letter.
+        var u = new Harness();
+        int q = Harness.Scan(PhysicalKey.Q);
+        u.Run(1, 300, _ => S(home: true));
+        u.Run(301, 320, _ => S(l1: true));
+        u.Run(321, 360, _ => S(l1: true, square: true));
+        u.Run(361, 400, _ => S());
+        u.Run(401, 450, _ => S(lx: cx, ly: cy));
+        u.Run(451, 500, _ => S());
+        Check(u.KeyDownWhileHeld(q, shift) && !u.CapsFn && !u.IsHeld(ctrl),
+            "a letter first is Q and ends Caps/Fn; a stick Ctrl afterwards is plain");
+    }
+
+    // With any Home state on (one-shot lock, persistent lock, Caps/Fn, or a long
+    // press's lock + Caps/Fn), Home going down ends it at once, and that press
+    // does nothing more however long it is held.
+    private static void VerifyHomePressEndsHomeStatesAtOnce() {
+        int ctrl = Harness.Scan(PhysicalKey.LCtrl);
+        var (cx, cy) = At(212, 0.8);
+        var d = new Harness();
+        d.Run(1, 30, _ => S(home: true));
+        d.Run(31, 60, _ => S());
+        Check(d.CapsFn, "a short press arms Caps/Fn");
+        d.Run(61, 61, _ => S(home: true));
+        Check(!d.CapsFn, "Home going down ends Caps/Fn at once");
+        d.Run(62, 400, _ => S(home: true));
+        d.Run(401, 450, _ => S());
+        Check(!d.CapsFn && !d.MouseTurbo, "held past 250 ms and released, that press arms nothing");
+
+        d.Run(451, 480, _ => S(lx: cx, ly: cy));
+        d.Run(481, 490, _ => S(lx: cx, ly: cy, home: true));
+        d.Run(491, 520, _ => S());
+        Check(d.IsHeld(ctrl) && !d.CapsFn, "Ctrl pushed and a short press: one-shot Ctrl lock");
+        d.Run(521, 521, _ => S(home: true));
+        Check(!d.IsHeld(ctrl), "Home going down ends the one-shot lock at once");
+        d.Run(522, 530, _ => S(home: true));
+        d.Run(531, 560, _ => S());
+        Check(!d.IsHeld(ctrl) && !d.CapsFn, "and its release arms nothing");
+
+        d.Run(561, 590, _ => S(lx: cx, ly: cy));
+        d.Run(591, 850, _ => S(lx: cx, ly: cy, home: true));
+        d.Run(851, 900, _ => S());
+        Check(d.IsHeld(ctrl) && d.CapsFn, "Ctrl pushed and a long press: Ctrl lock + Caps/Fn");
+        d.Run(901, 901, _ => S(lx: cx, ly: cy, home: true));
+        Check(!d.CapsFn && d.IsHeld(ctrl), "Home going down ends both; Ctrl is still held only because the stick still pushes it");
+        d.Run(902, 1200, _ => S(home: true));
+        d.Run(1201, 1250, _ => S());
+        Check(!d.IsHeld(ctrl) && !d.CapsFn, "with the stick let go nothing is held, and that press locked nothing");
+    }
+
+    // L3 and R3 are independent mouse buttons. Held together for 250 ms they
+    // switch turbo once: what they already sent stands, the buttons go up then
+    // and stay silent until released, and only a new press uses the new setting.
+    private static void VerifyStickChordSwitchesMouseTurbo() {
+        int shift = Harness.Scan(PhysicalKey.LShift);
+        var (sx, sy) = At(135, 0.8);
+        const uint AnyButton = MouseLeftDown | MouseLeftUp | MouseRightDown | MouseRightUp;
+
         var h = new Harness();
-        h.Run(1, 50, _ => S(lx: cx, ly: cy));
-        h.Run(51, 300, _ => S(lx: cx, ly: cy, home: true));
-        Check(!h.MouseTurbo, "249 ms into the Home press turbo is still off");
-        h.Run(301, 301, _ => S(lx: cx, ly: cy, home: true));
-        Check(h.MouseTurbo, "a 250 ms Home hold switches turbo on while still held");
-        h.Run(302, 400, _ => S(lx: cx, ly: cy, home: true));
-        h.Run(401, 500, _ => S());
-        Check(h.MouseTurbo && !h.CapsFn && !h.IsHeld(ctrl), "releasing the long press neither locks the pushed Ctrl nor arms Caps/Fn");
+        h.Run(1, 50, _ => S());
+        h.Run(51, 300, _ => S(l3: true, r3: true));
+        Check(!h.MouseTurbo && h.MouseTimes(MouseLeftDown, 51, 300).SequenceEqual(new double[] { 96 }) &&
+            h.MouseTimes(MouseRightDown, 51, 300).SequenceEqual(new double[] { 96 }) && h.Mouse(MouseLeftUp | MouseRightUp, 51, 300) == 0,
+            "pressed together, L3 and R3 still click as usual and stay down");
+        h.Run(301, 301, _ => S(l3: true, r3: true));
+        Check(h.MouseTurbo && h.Mouse(MouseLeftUp, 301, 301) == 1 && h.Mouse(MouseRightUp, 301, 301) == 1,
+            "held together for 250 ms they switch turbo on, and both buttons go up");
+        h.Run(302, 600, _ => S(l3: true, r3: true));
+        h.Run(601, 700, _ => S());
+        Check(h.Mouse(AnyButton, 302, 700) == 0, "after the switch both stay silent until released; turbo does not start on the held buttons");
 
-        // Held L3 clicks every 200 ms (100 ms down, 100 ms up), the first after the 45 ms binding
-        // window; a Shift bound in that window stays held for the whole burst.
-        h.Run(501, 509, _ => S(l3: true));
-        h.Run(510, 520, _ => S(l3: true, lx: sx, ly: sy));
-        h.Run(521, 900, _ => S(l3: true));
+        // A new L3 hold clicks every 200 ms (100 ms down, 100 ms up), the first after the 45 ms
+        // binding window; a Shift bound in that window stays held for the whole burst.
+        h.Run(801, 809, _ => S(l3: true));
+        h.Run(810, 820, _ => S(l3: true, lx: sx, ly: sy));
+        h.Run(821, 1200, _ => S(l3: true));
         Check(h.IsHeld(shift), "the bound Shift is held during the turbo burst");
-        h.Run(901, 1000, _ => S(l3: true));
-        h.Run(1001, 1100, _ => S());
-        var downs = h.MouseTimes(MouseLeftDown, 501, 1100);
-        var ups = h.MouseTimes(MouseLeftUp, 501, 1100);
-        Check(downs.SequenceEqual(new double[] { 546, 746, 946 }), $"held L3 clicks every 200 ms from its binding window (downs at {string.Join(",", downs)})");
-        Check(ups.SequenceEqual(new double[] { 646, 846, 1001 }), $"each turbo click is up again after 100 ms, and a click still down goes up at the release (ups at {string.Join(",", ups)})");
+        h.Run(1201, 1300, _ => S(l3: true));
+        h.Run(1301, 1400, _ => S());
+        var downs = h.MouseTimes(MouseLeftDown, 801, 1400);
+        var ups = h.MouseTimes(MouseLeftUp, 801, 1400);
+        Check(downs.SequenceEqual(new double[] { 846, 1046, 1246 }), $"held L3 clicks every 200 ms from its binding window (downs at {string.Join(",", downs)})");
+        Check(ups.SequenceEqual(new double[] { 946, 1146, 1301 }), $"each turbo click is up again after 100 ms, and a click still down goes up at the release (ups at {string.Join(",", ups)})");
         Check(!h.IsHeld(shift), "releasing L3 releases the bound Shift");
 
         // A quick press is still one click.
-        h.Run(1101, 1120, _ => S(l3: true));
-        h.Run(1121, 1250, _ => S());
-        Check(h.Mouse(MouseLeftDown, 1101, 1250) == 1 && h.Mouse(MouseLeftUp, 1101, 1250) == 1, "a quick L3 press in turbo mode is one click");
+        h.Run(1401, 1420, _ => S(l3: true));
+        h.Run(1421, 1550, _ => S());
+        Check(h.Mouse(MouseLeftDown, 1401, 1550) == 1 && h.Mouse(MouseLeftUp, 1401, 1550) == 1, "a quick L3 press in turbo mode is one click");
 
         // R3 the same; released while the button is already up, nothing more is sent.
-        h.Run(1251, 1600, _ => S(r3: true));
-        h.Run(1601, 1700, _ => S());
-        var rd = h.MouseTimes(MouseRightDown, 1251, 1700);
-        var ru = h.MouseTimes(MouseRightUp, 1251, 1700);
-        Check(rd.SequenceEqual(new double[] { 1296, 1496 }) && ru.SequenceEqual(new double[] { 1396, 1596 }),
+        h.Run(1551, 1900, _ => S(r3: true));
+        h.Run(1901, 2000, _ => S());
+        var rd = h.MouseTimes(MouseRightDown, 1551, 2000);
+        var ru = h.MouseTimes(MouseRightUp, 1551, 2000);
+        Check(rd.SequenceEqual(new double[] { 1596, 1796 }) && ru.SequenceEqual(new double[] { 1696, 1896 }),
             $"held R3 clicks every 200 ms and nothing follows a release while it is up (downs {string.Join(",", rd)}, ups {string.Join(",", ru)})");
 
-        // Another long press switches turbo off: L3 is a plain held button again.
-        h.Run(1701, 2000, _ => S(home: true));
-        h.Run(2001, 2050, _ => S());
-        Check(!h.MouseTurbo && !h.CapsFn, "another long Home press switches turbo off and does nothing else");
-        h.Run(2051, 2500, _ => S(l3: true));
-        h.Run(2501, 2600, _ => S());
-        Check(h.MouseTimes(MouseLeftDown, 2051, 2600).SequenceEqual(new double[] { 2096 }) &&
-            h.MouseTimes(MouseLeftUp, 2051, 2600).SequenceEqual(new double[] { 2501 }), "without turbo held L3 stays down until it is released");
+        // Together again: both turbo-click as usual until 250 ms, then turbo is off and both go up.
+        h.Run(2001, 2250, _ => S(l3: true, r3: true));
+        Check(h.MouseTurbo && h.MouseTimes(MouseLeftDown, 2001, 2250).SequenceEqual(new double[] { 2046, 2246 }) &&
+            h.MouseTimes(MouseRightDown, 2001, 2250).SequenceEqual(new double[] { 2046, 2246 }), "until the switch both click in turbo");
+        h.Run(2251, 2251, _ => S(l3: true, r3: true));
+        Check(!h.MouseTurbo && h.Mouse(MouseLeftUp, 2251, 2251) == 1 && h.Mouse(MouseRightUp, 2251, 2251) == 1,
+            "250 ms together switch turbo off, and the clicks still down go up");
+        h.Run(2252, 2500, _ => S(l3: true, r3: true));
+        h.Run(2501, 2550, _ => S());
+        Check(h.Mouse(AnyButton, 2252, 2550) == 0, "silent until released");
+        h.Run(2601, 3050, _ => S(l3: true));
+        h.Run(3051, 3100, _ => S());
+        Check(h.MouseTimes(MouseLeftDown, 2601, 3100).SequenceEqual(new double[] { 2646 }) &&
+            h.MouseTimes(MouseLeftUp, 2601, 3100).SequenceEqual(new double[] { 3051 }), "without turbo held L3 stays down until it is released");
 
-        // Short and long presses each switch only their own state, so Caps/Fn and turbo can both be on.
-        var b = new Harness();
-        b.Run(1, 30, _ => S(home: true));
-        b.Run(31, 60, _ => S());
-        Check(b.CapsFn && !b.MouseTurbo, "a short press arms Caps/Fn");
-        b.Run(61, 350, _ => S(home: true));
-        b.Run(351, 400, _ => S());
-        Check(b.CapsFn && b.MouseTurbo, "a long press then switches turbo on and leaves Caps/Fn on");
-        b.Run(401, 700, _ => S(home: true));
-        b.Run(701, 750, _ => S());
-        Check(b.CapsFn && !b.MouseTurbo, "only a long press switches turbo off; Caps/Fn stays on");
-        b.Run(751, 780, _ => S(home: true));
-        b.Run(781, 800, _ => S());
-        Check(!b.CapsFn && !b.MouseTurbo, "a short press ends Caps/Fn");
-        b.Run(801, 1100, _ => S(home: true));
-        b.Run(1101, 1150, _ => S());
-        b.Run(1151, 1170, _ => S(home: true));
-        b.Run(1171, 1200, _ => S());
-        Check(b.MouseTurbo && b.CapsFn, "a short press does not switch turbo off");
+        // Overlap is what counts: presses far apart still switch once they overlap 250 ms,
+        // and a new overlap after one stick is pressed again switches again.
+        var g = new Harness();
+        g.Run(1, 349, t => S(l3: true, r3: t >= 100));
+        Check(!g.MouseTurbo && g.MouseTimes(MouseLeftDown, 1, 349).SequenceEqual(new double[] { 46 }) &&
+            g.MouseTimes(MouseRightDown, 1, 349).SequenceEqual(new double[] { 145 }), "L3 and R3 pressed 99 ms apart each click as usual");
+        g.Run(350, 350, _ => S(l3: true, r3: true));
+        Check(g.MouseTurbo && g.MouseTimes(MouseLeftUp, 1, 350).SequenceEqual(new double[] { 350 }) &&
+            g.MouseTimes(MouseRightUp, 1, 350).SequenceEqual(new double[] { 350 }), "250 ms after they overlap turbo switches on and both go up");
+        g.Run(351, 400, _ => S(l3: true, r3: true));
+        g.Run(401, 449, _ => S(r3: true));
+        g.Run(450, 700, _ => S(l3: true, r3: true));
+        Check(!g.MouseTurbo && g.MouseTimes(MouseLeftDown, 401, 700).SequenceEqual(new double[] { 495, 695 }) &&
+            g.MouseTimes(MouseLeftUp, 401, 700).SequenceEqual(new double[] { 595, 700 }) && g.Mouse(MouseRightDown | MouseRightUp, 351, 700) == 0,
+            "L3 pressed again clicks in turbo; the silent R3 stays silent; 250 ms of the new overlap switch turbo off");
 
-        // Turbo is still on after Mute disables and re-enables; Caps/Fn is cleared by the disable as before.
-        b.Run(1201, 1500, _ => S(mute: true));
-        b.Run(1501, 1550, _ => S());
-        Check(!b.Enabled, "a long Mute press disables");
-        b.Run(1551, 1850, _ => S(mute: true));
-        b.Run(1851, 1900, _ => S());
-        Check(b.Enabled && b.MouseTurbo && !b.CapsFn, "after a long Mute press re-enables, turbo is still on");
+        // Shorter than 250 ms together changes nothing.
+        var q = new Harness();
+        q.Run(1, 250, _ => S(l3: true, r3: true));
+        q.Run(251, 300, _ => S());
+        Check(!q.MouseTurbo && q.MouseTimes(MouseLeftUp, 1, 300).SequenceEqual(new double[] { 251 }) &&
+            q.MouseTimes(MouseRightUp, 1, 300).SequenceEqual(new double[] { 251 }), "249 ms together are two ordinary held clicks");
 
-        // A disconnect ends turbo and the right-stick lock, even while output is off.
-        b.Run(1901, 1950, _ => S(mute: true));
-        b.Run(1951, 2000, _ => S());
-        Check(b.RightStickLocked && b.MouseTurbo, "a short Mute press locks the right stick");
-        b.Run(2001, 2300, _ => S(mute: true));
-        b.Run(2301, 2350, _ => S());
-        Check(!b.Enabled, "a long Mute press disables");
-        b.Run(2351, 2400, _ => new ControllerState { Connected = false });
-        b.Run(2401, 2450, _ => S());
-        b.Run(2451, 2750, _ => S(mute: true));
-        b.Run(2751, 2800, _ => S());
-        Check(b.Enabled && !b.MouseTurbo && !b.RightStickLocked, "a disconnect while disabled still ends turbo and the right-stick lock");
+        // Home no longer switches turbo.
+        var n = new Harness();
+        n.Run(1, 400, _ => S(home: true));
+        n.Run(401, 450, _ => S());
+        Check(!n.MouseTurbo, "a long Home press does not switch turbo");
+
+        // A disconnect ends turbo and the right-stick lock.
+        var x = new Harness();
+        x.Run(1, 30, _ => S(mute: true));
+        x.Run(31, 60, _ => S());
+        x.Run(61, 320, _ => S(l3: true, r3: true));
+        x.Run(321, 350, _ => S());
+        Check(x.RightStickLocked && x.MouseTurbo, "right-stick lock and turbo are on");
+        x.Run(351, 400, _ => new ControllerState { Connected = false });
+        x.Run(401, 450, _ => S());
+        Check(x.Enabled && !x.MouseTurbo && !x.RightStickLocked, "a disconnect ends turbo and the right-stick lock");
     }
 
     // Shipped defaults: an action is decided 40 ms after its press (the modifier
@@ -342,7 +469,7 @@ internal static class KeyLogicRegressionTests {
             "a Shift flicked within the 40 ms window wraps the first Up and is released again");
     }
 
-    private static void VerifyLongMuteDisablesUntilAnotherLongPress() {
+    private static void VerifyLongMuteDisablesUntilTheNextPress() {
         var h = new Harness();
         h.Run(1, 250, _ => S(rx: 0.8, mute: true));
         Check(h.Enabled, "Mute held for less than 250 ms does not disable");
@@ -355,19 +482,36 @@ internal static class KeyLogicRegressionTests {
         Check(h.EventCount == count, "while disabled no controller input produces any keyboard or mouse output");
         Check(!h.Enabled && !h.CapsFn, "releasing the 250 ms hold keeps mapping disabled, and Home did nothing");
 
-        // Only a long press undoes it: a short press while disabled does nothing.
+        // The next press re-enables as soon as it goes down; holding it on does nothing more.
         h.Run(801, 900, _ => S());
-        h.Run(901, 950, _ => S(rx: 0.8, mute: true));
-        h.Run(951, 1000, _ => S(rx: 0.8));
-        Check(!h.Enabled && !h.RightStickLocked && h.EventCount == count, "a short Mute press while disabled does nothing");
-        h.Run(1001, 1250, _ => S(rx: 0.8, mute: true));
-        Check(!h.Enabled, "249 ms into the next press mapping is still disabled");
-        h.Run(1251, 1251, _ => S(rx: 0.8, mute: true));
-        Check(h.Enabled && !h.RightStickLocked, "a 250 ms hold re-enables mapping while still held");
-        h.Run(1252, 2000, _ => S(rx: 0.8, mute: true));
-        Check(h.Enabled && !h.RightStickLocked && h.PointerMoves(1252, 2000) > 0, "the right stick works again while Mute is still held");
-        h.Run(2001, 2050, _ => S(rx: 0.8));
-        Check(h.Enabled && !h.RightStickLocked, "releasing it changes nothing more");
+        h.Run(901, 901, _ => S(rx: 0.8, mute: true));
+        Check(h.Enabled && !h.RightStickLocked, "a Mute press while disabled re-enables mapping as soon as it goes down");
+        h.Run(902, 1300, _ => S(rx: 0.8, mute: true));
+        Check(h.Enabled && !h.RightStickLocked && h.PointerMoves(902, 1300) > 0, "held past 250 ms it does not disable again, and the pointer moves");
+        h.Run(1301, 1350, _ => S(rx: 0.8));
+        Check(h.Enabled && !h.RightStickLocked, "its release does not switch the right-stick lock");
+
+        // Everything is cleared: right-stick lock, L3/R3 turbo, Caps/Fn and a persistent Home lock.
+        int shift = Harness.Scan(PhysicalKey.LShift);
+        var b = new Harness();
+        b.Run(1, 30, _ => S(mute: true));
+        b.Run(31, 60, _ => S());
+        b.Run(61, 320, _ => S(l3: true, r3: true));
+        b.Run(321, 350, _ => S());
+        b.Run(351, 620, _ => S(home: true));
+        b.Run(621, 650, _ => S());
+        b.Run(651, 680, _ => S(lx: sx, ly: sy));
+        b.Run(681, 700, _ => S());
+        Check(b.RightStickLocked && b.MouseTurbo && b.CapsFn && b.IsHeld(shift), "right-stick lock, turbo, Caps/Fn and a persistent Shift lock are all on");
+        b.Run(701, 960, _ => S(mute: true));
+        b.Run(961, 1000, _ => S());
+        Check(!b.Enabled && !b.IsHeld(shift), "a long Mute press disables and releases the held Shift");
+        b.Run(1001, 1030, _ => S(mute: true));
+        b.Run(1031, 1100, _ => S());
+        Check(b.Enabled && !b.RightStickLocked && !b.MouseTurbo && !b.CapsFn && !b.IsHeld(shift),
+            "a short press re-enables with every state cleared");
+        b.Run(1101, 1300, _ => S(rx: 0.8));
+        Check(b.PointerMoves(1101, 1300) > 0, "the right stick moves the pointer again");
     }
 
     private static void VerifyR3FreezeStartsAtPhysicalPress() {
