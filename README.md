@@ -1,6 +1,6 @@
 # ShikiPad
 
-ShikiPad 将有线 PS5 DualSense 映射为 Windows 键鼠。`main` 是默认分支，根目录的 `ShikiPad.exe` 使用 Interception 驱动。**v5.6.0** 同时提供可选的 Windows SendInput 无驱动版。两种后端共用经典键位、连按、手势和 **5%** 右摇杆死区。Home 短按：推着左摇杆修饰键时一次性锁定它，否则开启 Caps/Fn（之后先推修饰键则改为持续锁定）；Home 长按 250 ms 切换 L3/R3 连发。静音键短按锁定或恢复右摇杆（不移动指针），长按 250 ms 禁用或恢复 ShikiPad。短按和长按的状态各自只由同一种按法解除。
+ShikiPad 将有线 PS5 DualSense 映射为 Windows 键鼠。`main` 是默认分支，根目录的 `ShikiPad.exe` 使用 Interception 驱动。**v5.7.0** 同时提供可选的 Windows SendInput 无驱动版。两种后端共用经典键位、连按、手势和 **5%** 右摇杆死区。Home 短按：推着左摇杆修饰键时一次性锁定它，否则开启 Caps/Fn（之后先推修饰键则改为持续锁定）；Home 长按 250 ms 切换 L3/R3 连发。静音键短按锁定或恢复右摇杆（不移动指针），长按 250 ms 禁用或恢复 ShikiPad。短按和长按的状态各自只由同一种按法解除。
 
 | 版本 | 适用情况 |
 |---|---|
@@ -203,7 +203,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\compare_baseline.p
 | 手柄输入 | 输出 |
 |---|---|
 | 右摇杆 | 鼠标移动 |
-| L3 / R3 | 鼠标左键 / 右键，按住即按住不放；Home 长按开启连发后，按住时每秒点击 10 次、松开即停；R3 从按下起冻结光标，直到右键发出后 60 ms |
+| L3 / R3 | 鼠标左键 / 右键，按住即按住不放；Home 长按开启连发后，按住时每秒点击 5 次、松开即停；R3 从按下起冻结光标，直到右键发出后 60 ms |
 | 左摇杆上 / 下扇区 | 鼠标滚轮 |
 | 左摇杆左上 / 左下 / 右上 / 右下 | `Left Shift` / `Ctrl` / `Win` / `Left Alt` |
 | Create / Options | `Right Alt` / `Right Ctrl` |
@@ -444,7 +444,7 @@ Home 只管左摇杆的四个修饰键（`Left Shift`、`Left Ctrl`、`Left Win`
 
 L3/R3 连发（由 Home 长按开启）：
 
-- 按住 L3 或 R3 时，第一下仍在 40 ms 修饰绑定窗口后发出，之后每 100 ms 点击一次（每秒 10 次，每次按下 50 ms、抬起 50 ms）；松开即停，松开后鼠标键不会停在按下状态。
+- 按住 L3 或 R3 时，第一下仍在 40 ms 修饰绑定窗口后发出，之后每 200 ms 点击一次（每秒 5 次，每次按下 100 ms、抬起 100 ms）；松开即停，松开后鼠标键不会停在按下状态。
 - 不到 40 ms 就松开的快速点按仍是一次完整点击。
 - 绑定或锁定到这次按压的修饰键在整段连发期间保持按下，松开 L3/R3 时释放。
 - R3 冻结光标的规则不变：从按下起冻结，到第一下右键发出后 60 ms 结束，之后右摇杆照常移动指针。
@@ -470,7 +470,7 @@ Caps/Fn（由 Home 短按开启）：
 | 参数 | 当前值 | 作用 |
 |---|---:|---|
 | `HomeLongPressMs` | 250 ms | Home 长按（切换 L3/R3 连发）的判定时间；短于此值松开即为短按 |
-| `MouseTurboIntervalMs` | 100 ms | L3/R3 连发的点击间隔（每秒 10 次），一半时间按下、一半时间抬起 |
+| `MouseTurboIntervalMs` | 200 ms | L3/R3 连发的点击间隔（每秒 5 次），一半时间按下、一半时间抬起 |
 | `MuteLongPressMs` | 250 ms | 静音键长按（切换禁用）的判定时间；短于此值松开即为短按（切换右摇杆锁定） |
 
 ## 打字键层

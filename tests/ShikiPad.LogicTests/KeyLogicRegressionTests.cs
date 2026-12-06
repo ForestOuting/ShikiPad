@@ -229,7 +229,7 @@ internal static class KeyLogicRegressionTests {
         h.Run(401, 500, _ => S());
         Check(h.MouseTurbo && !h.CapsFn && !h.IsHeld(ctrl), "releasing the long press neither locks the pushed Ctrl nor arms Caps/Fn");
 
-        // Held L3 clicks every 100 ms (50 ms down, 50 ms up), the first after the 45 ms binding
+        // Held L3 clicks every 200 ms (100 ms down, 100 ms up), the first after the 45 ms binding
         // window; a Shift bound in that window stays held for the whole burst.
         h.Run(501, 509, _ => S(l3: true));
         h.Run(510, 520, _ => S(l3: true, lx: sx, ly: sy));
@@ -239,8 +239,8 @@ internal static class KeyLogicRegressionTests {
         h.Run(1001, 1100, _ => S());
         var downs = h.MouseTimes(MouseLeftDown, 501, 1100);
         var ups = h.MouseTimes(MouseLeftUp, 501, 1100);
-        Check(downs.SequenceEqual(new double[] { 546, 646, 746, 846, 946 }), $"held L3 clicks every 100 ms from its binding window (downs at {string.Join(",", downs)})");
-        Check(ups.SequenceEqual(new double[] { 596, 696, 796, 896, 996 }), $"each turbo click is up again after 50 ms and nothing follows the release (ups at {string.Join(",", ups)})");
+        Check(downs.SequenceEqual(new double[] { 546, 746, 946 }), $"held L3 clicks every 200 ms from its binding window (downs at {string.Join(",", downs)})");
+        Check(ups.SequenceEqual(new double[] { 646, 846, 1001 }), $"each turbo click is up again after 100 ms, and a click still down goes up at the release (ups at {string.Join(",", ups)})");
         Check(!h.IsHeld(shift), "releasing L3 releases the bound Shift");
 
         // A quick press is still one click.
@@ -248,13 +248,13 @@ internal static class KeyLogicRegressionTests {
         h.Run(1121, 1250, _ => S());
         Check(h.Mouse(MouseLeftDown, 1101, 1250) == 1 && h.Mouse(MouseLeftUp, 1101, 1250) == 1, "a quick L3 press in turbo mode is one click");
 
-        // R3 the same; released while down, the button goes up at the release.
+        // R3 the same; released while the button is already up, nothing more is sent.
         h.Run(1251, 1600, _ => S(r3: true));
         h.Run(1601, 1700, _ => S());
         var rd = h.MouseTimes(MouseRightDown, 1251, 1700);
         var ru = h.MouseTimes(MouseRightUp, 1251, 1700);
-        Check(rd.SequenceEqual(new double[] { 1296, 1396, 1496, 1596 }) && ru.SequenceEqual(new double[] { 1346, 1446, 1546, 1601 }),
-            $"held R3 clicks every 100 ms and goes up at the release (downs {string.Join(",", rd)}, ups {string.Join(",", ru)})");
+        Check(rd.SequenceEqual(new double[] { 1296, 1496 }) && ru.SequenceEqual(new double[] { 1396, 1596 }),
+            $"held R3 clicks every 200 ms and nothing follows a release while it is up (downs {string.Join(",", rd)}, ups {string.Join(",", ru)})");
 
         // Another long press switches turbo off: L3 is a plain held button again.
         h.Run(1701, 2000, _ => S(home: true));

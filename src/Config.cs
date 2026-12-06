@@ -49,8 +49,8 @@ internal sealed class Config {
     // Home: a press this long switches L3/R3 turbo; a shorter press is the
     // one-shot lock or Caps/Fn.
     public int HomeLongPressMs = 250;
-    // L3/R3 turbo: one click per interval while the stick button is held.
-    public int MouseTurboIntervalMs = 100;
+    // L3/R3 turbo: one click per interval (5 a second) while the stick button is held.
+    public int MouseTurboIntervalMs = 200;
     // Mute: a press this long switches all controller output off or back on;
     // a shorter press switches the right-stick lock. Each undoes only itself.
     public int MuteLongPressMs = 250;
