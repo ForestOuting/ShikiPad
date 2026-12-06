@@ -46,8 +46,13 @@ internal sealed class Config {
     public int TouchGestureDesktopRepeatIntervalMs = 550;
     public int TouchGestureSideConfirmedWidth = 550;
     public int R3FreezeMs = 60;
-    // Mute: a shorter press locks the right stick, a hold this long disables
-    // all controller output; with either state on, the next press ends it.
+    // Home: a press this long switches L3/R3 turbo; a shorter press is the
+    // one-shot lock or Caps/Fn.
+    public int HomeLongPressMs = 250;
+    // L3/R3 turbo: one click per interval while the stick button is held.
+    public int MouseTurboIntervalMs = 100;
+    // Mute: a press this long switches all controller output off or back on;
+    // a shorter press switches the right-stick lock. Each undoes only itself.
     public int MuteLongPressMs = 250;
 
     public void Validate() {
@@ -111,6 +116,8 @@ internal sealed class Config {
             throw new InvalidOperationException(nameof(TouchGestureSideConfirmedWidth) + " 必须在 1..960 之间。");
         }
         RequireNonNegative(R3FreezeMs, nameof(R3FreezeMs));
+        RequirePositive(HomeLongPressMs, nameof(HomeLongPressMs));
+        RequirePositive(MouseTurboIntervalMs, nameof(MouseTurboIntervalMs));
         RequirePositive(MuteLongPressMs, nameof(MuteLongPressMs));
     }
 

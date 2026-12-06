@@ -48,8 +48,12 @@ internal sealed class MapperForm : Form {
     private bool _touchClickKeyDown;
     private double _touchClickNextRepeatMs;
     private bool _prevClutchActive;
-    // Caps/Fn is armed by a Home press with no left-stick modifier pushed.
+    // Caps/Fn is armed by a short Home press with no left-stick modifier pushed.
     private bool _capsFnLayerActive;
+    // Left-stick modifiers pushed when Home went down; a short press locks them.
+    private int _homePressStickMask;
+    // A long Home press switches L3/R3 turbo: held, they click repeatedly.
+    private bool _mouseTurboActive;
     // A short Mute press stops the right stick moving the pointer.
     private bool _rightStickLocked;
     private bool _prevCreate;
@@ -334,21 +338,37 @@ internal sealed class MapperForm : Form {
         return value <= release;
     }
 
-    // Home acts on the press, however long it is held. With a Home state on,
-    // the press only ends it. Otherwise a left-stick modifier being pushed is
-    // locked for the next action (one-shot); with none, the press arms Caps/Fn.
+    // Home: a short press acts when it is released. With a Home state on it only
+    // ends that state; otherwise the left-stick modifiers pushed when Home went
+    // down are locked for the next action (one-shot), and with none it arms
+    // Caps/Fn. A long press only switches L3/R3 turbo on or off.
     private void UpdateClutchButton(ControllerState s, double now) {
-        if (!_clutchButton.Update(s.Home)) return;
-        if (_clutchButton.Toggled) {
-            _clutchButton.DeactivateToggle();
-            _clutchLockClaimed = false;
-        } else if (_capsFnLayerActive) {
-            DeactivateCapsFnLayer("Home press Caps/Fn layer off");
-        } else if (_desiredLeftStickKeys.Count > 0) {
-            _clutchButton.Toggled = true;
-            _clutchLockClaimed = false;
-        } else {
-            ActivateCapsFnLayer("Home");
+        switch (_clutchButton.Update(s.Home, now, Math.Max(1, _config.HomeLongPressMs))) {
+            case HomeButtonEvent.Press:
+                _homePressStickMask = 0;
+                foreach (PhysicalKey key in _desiredLeftStickKeys) _homePressStickMask |= ModifierBindingBit(key);
+                break;
+            case HomeButtonEvent.LongPress:
+                _mouseTurboActive = !_mouseTurboActive;
+                _injector.CurrentSource = "Home";
+                _injector.CurrentReason = _mouseTurboActive ? "L3/R3 turbo on" : "L3/R3 turbo off";
+                break;
+            case HomeButtonEvent.ShortPress:
+                if (_clutchButton.Toggled) {
+                    _clutchButton.DeactivateToggle();
+                    _clutchLockClaimed = false;
+                } else if (_capsFnLayerActive) {
+                    DeactivateCapsFnLayer("Home press Caps/Fn layer off");
+                } else if (_homePressStickMask != 0) {
+                    _clutchButton.Toggled = true;
+                    _clutchLockClaimed = false;
+                    foreach (PhysicalKey key in ModifierBindingKeys()) {
+                        if ((_homePressStickMask & ModifierBindingBit(key)) != 0) AccumulateLeftStickKey(key);
+                    }
+                } else {
+                    ActivateCapsFnLayer("Home");
+                }
+                break;
         }
     }
 
@@ -2514,7 +2534,7 @@ internal sealed class MapperForm : Form {
                 double clickMs = now + Math.Max(0, _config.ModifierBindingWindowMs);
                 _mouseFreezeUntilMs = Math.Max(_mouseFreezeUntilMs, clickMs + _config.R3FreezeMs);
             }
-        } else if (!down && hold.OutputDown) {
+        } else if (!down && (hold.OutputDown || hold.Turbo)) {
             ReleaseMouseButton(button, name, ref hold);
         }
         hold.PreviousPhysicalDown = down;
@@ -2539,16 +2559,42 @@ internal sealed class MapperForm : Form {
             ReleaseClutchAfterAction(ClutchConsumer.MouseButton);
 
             // A later press means this one was physically released, even during a drag.
-            if (hold.Presses.Count > 0 || !physicallyDown) ReleaseMouseButton(button, name, ref hold);
+            if (hold.Presses.Count > 0 || !physicallyDown) {
+                ReleaseMouseButton(button, name, ref hold);
+            } else if (_mouseTurboActive) {
+                hold.Turbo = true;
+                hold.TurboNextMs = now + MouseTurboHalfIntervalMs();
+            }
         }
+        if (hold.Turbo && physicallyDown) UpdateMouseTurbo(button, name, ref hold, now);
+    }
+
+    // Turbo (switched by a long Home press): while L3/R3 stays held the button
+    // goes down and up every MouseTurboIntervalMs, half the time down; the first
+    // click still waits for the binding window. Bound modifiers stay held for
+    // the whole burst and are released with the stick button.
+    private void UpdateMouseTurbo(int button, string name, ref MouseButtonHold hold, double now) {
+        if (now < hold.TurboNextMs) return;
+        hold.OutputDown = !hold.OutputDown;
+        _injector.CurrentSource = "StickClick";
+        _injector.CurrentReason = name + (hold.OutputDown ? " turbo down" : " turbo up");
+        _injector.MouseButton(button, hold.OutputDown);
+        double half = MouseTurboHalfIntervalMs();
+        double next = hold.TurboNextMs + half;
+        hold.TurboNextMs = next > now ? next : now + half;
+    }
+
+    private double MouseTurboHalfIntervalMs() {
+        return Math.Max(1.0, _config.MouseTurboIntervalMs / 2.0);
     }
 
     private void ReleaseMouseButton(int button, string name, ref MouseButtonHold hold) {
         _injector.CurrentSource = "StickClick";
         _injector.CurrentReason = name + " release";
-        _injector.MouseButton(button, false);
+        if (hold.OutputDown || !hold.Turbo) _injector.MouseButton(button, false);
         ReleaseBoundModifiers(hold.StickyModifierMask, "StickClick");
         hold.OutputDown = false;
+        hold.Turbo = false;
         hold.StickyModifierMask = 0;
     }
 
@@ -2633,28 +2679,20 @@ internal sealed class MapperForm : Form {
             _mutePressHandled = false;
             return;
         }
+        // Like Home, the short and the long press each switch only their own
+        // state. A long press (held to MuteLongPressMs) switches all controller
+        // output off or back on, so only a long press undoes it. A short press
+        // (released before that) switches the right-stick lock when it is
+        // released; while output is off it does nothing.
         bool down = s.Mute;
         if (down && !_prevMute) {
             _muteDownMs = now;
             _mutePressHandled = false;
-            // While a Mute state is active, the press itself ends it, however
-            // long the button is then held; that press does nothing else.
-            if (!_enabled) {
-                SetMappingEnabled(true);
-                _mutePressHandled = true;
-            } else if (_rightStickLocked) {
-                _rightStickLocked = false;
-                _mutePressHandled = true;
-            }
-        } else if (_prevMute && !_mutePressHandled) {
-            // No Mute state yet: a 250 ms hold disables all controller output,
-            // a shorter press locks the right stick (pointer movement only).
-            if (now - _muteDownMs >= Math.Max(1, _config.MuteLongPressMs)) {
-                _mutePressHandled = true;
-                SetMappingEnabled(false);
-            } else if (!down) {
-                _rightStickLocked = true;
-            }
+        } else if (down && !_mutePressHandled && now - _muteDownMs >= Math.Max(1, _config.MuteLongPressMs)) {
+            _mutePressHandled = true;
+            SetMappingEnabled(!_enabled);
+        } else if (!down && _prevMute && !_mutePressHandled && _enabled) {
+            _rightStickLocked = !_rightStickLocked;
         }
         _prevMute = down;
     }
@@ -2663,7 +2701,13 @@ internal sealed class MapperForm : Form {
         if (_enabled == enabled) return;
         _enabled = enabled;
         if (!enabled) {
+            // The right-stick lock and L3/R3 turbo are switched only by their own
+            // presses, so they are still on when a long Mute press re-enables.
+            bool rightStickLocked = _rightStickLocked;
+            bool mouseTurbo = _mouseTurboActive;
             ReleaseRuntimeHolds();
+            _rightStickLocked = rightStickLocked;
+            _mouseTurboActive = mouseTurbo;
             _runtimeReleased = true;
         }
     }
@@ -2672,8 +2716,8 @@ internal sealed class MapperForm : Form {
         ReleaseHeldActionKeys();
         ReleaseTouchGestureModifiers();
         ReleaseTouchpadClickKey();
-        if (_leftMouseButton.OutputDown) ReleaseMouseButton(0, "L3 runtime", ref _leftMouseButton);
-        if (_rightMouseButton.OutputDown) ReleaseMouseButton(1, "R3 runtime", ref _rightMouseButton);
+        if (_leftMouseButton.OutputDown || _leftMouseButton.Turbo) ReleaseMouseButton(0, "L3 runtime", ref _leftMouseButton);
+        if (_rightMouseButton.OutputDown || _rightMouseButton.Turbo) ReleaseMouseButton(1, "R3 runtime", ref _rightMouseButton);
         _injector.CurrentSource = "RuntimeRelease";
         _injector.CurrentReason = "Release outstanding input";
         _injector.ReleaseAll();
@@ -2687,6 +2731,8 @@ internal sealed class MapperForm : Form {
         _accumulatedModifiers.Clear();
         DeactivateCapsFnLayer("Runtime release Caps/Fn layer");
         _rightStickLocked = false;
+        _mouseTurboActive = false;
+        _homePressStickMask = 0;
         for (int i = 0; i < _holds.Length; i++) _holds[i] = new ButtonHold();
         for (int i = 0; i < _prevDown.Length; i++) _prevDown[i] = false;
         _prevL1 = false;
@@ -2971,6 +3017,9 @@ internal sealed class MapperForm : Form {
         public Queue<PendingMousePress> Presses;
         public bool OutputDown;
         public int StickyModifierMask;
+        // Turbo burst in progress: OutputDown flips at TurboNextMs while held.
+        public bool Turbo;
+        public double TurboNextMs;
     }
 
     private struct PendingLayerOccupancySegment {

@@ -92,7 +92,8 @@ static class Program {
         Equal(40, configType.GetField("ModifierBindingWindowMs").GetValue(config), "independent modifier binding window default");
         Equal(40.0, RequiredMethod(mapper, "PendingActionDecisionDelayMs").Invoke(null, new[] { config }), "by default an action is decided 40 ms after its press (modifier window aligned with the layer grace)");
         Equal(250, configType.GetField("MuteLongPressMs").GetValue(config), "Mute long press default");
-        Equal(null, configType.GetField("ClutchLongPressMs"), "Home has no long press");
+        Equal(250, configType.GetField("HomeLongPressMs").GetValue(config), "Home long press default (L3/R3 turbo)");
+        Equal(100, configType.GetField("MouseTurboIntervalMs").GetValue(config), "L3/R3 turbo clicks 10 times a second");
         Equal(null, configType.GetField("ActionDecisionWindowMs"), "coupled action decision window removed");
         NotNull(mapper.GetMethod("ShouldWaitForPendingSingleLayerToSettle", BindingFlags.NonPublic | BindingFlags.Instance), "pure layer settle wait restored");
 
