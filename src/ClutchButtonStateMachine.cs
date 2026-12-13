@@ -30,7 +30,8 @@ internal sealed class ClutchButtonStateMachine {
             _downMs = now;
             _longPressFired = false;
             result = HomeButtonEvent.Press;
-        } else if (down && !_longPressFired && now - _downMs >= longPressMs) {
+        } else if (_prevDown && !_longPressFired && now - _downMs >= longPressMs) {
+            // The first sample at or past the threshold may already be the release.
             _longPressFired = true;
             result = HomeButtonEvent.LongPress;
         } else if (!down && _prevDown && !_longPressFired) {

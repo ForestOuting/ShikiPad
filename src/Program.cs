@@ -81,9 +81,9 @@ internal static class Program {
         Console.WriteLine();
         WriteManualGradientLine(width, panelWidth, pad + "右摇杆      鼠标移动; L3 左键; R3 右键", blockWidth);
         WriteManualGradientLine(width, panelWidth, pad + "左摇杆      ↖ Shift; ↑/↓ 滚轮; ↗ Win; ↙ Ctrl; ↘ Alt", blockWidth);
-        WriteManualGradientLine(width, panelWidth, pad + "Home        短按(松开时): 推着修饰键 -> 锁给下一个动作键; 否则 Caps/Fn", blockWidth);
-        WriteManualGradientLine(width, panelWidth, pad + "            长按 250 ms: 同上, 但锁定与 Caps/Fn 同时生效", blockWidth);
-        WriteManualGradientLine(width, panelWidth, pad + "            Caps/Fn 后先推修饰键 -> 持续锁定; 有状态时按 Home 即解除", blockWidth);
+        WriteManualGradientLine(width, panelWidth, pad + "Home        短按: 推着修饰键则锁一次, 否则开启 Caps/Fn", blockWidth);
+        WriteManualGradientLine(width, panelWidth, pad + "            Caps/Fn 后先推修饰键则持续锁定, 再短按解除", blockWidth);
+        WriteManualGradientLine(width, panelWidth, pad + "            长按 " + config.HomeLongPressMs + " ms 保持最新非基础层, 再长按退出", blockWidth);
         WriteManualGradientLine(width, panelWidth, pad + "L3+R3       同时按住 250 ms: 连发开/关", blockWidth);
         WriteManualGradientLine(width, panelWidth, pad + "触控板中区  按压 -> 真实 CapsLock", blockWidth);
         WriteManualGradientLine(width, panelWidth, pad + "触控板手势  起点四段判区，最终左区 / 右区; 单指 / 二指", blockWidth);

@@ -48,21 +48,17 @@ internal sealed class MapperForm : Form {
     private bool _touchClickKeyDown;
     private double _touchClickNextRepeatMs;
     private bool _prevClutchActive;
-    // Caps/Fn is armed by a Home press with no Home state on: a short press with
-    // no left-stick modifier pushed, or any long press.
     private bool _capsFnLayerActive;
-    // Long Home press with no stick modifier: a stick modifier pushed later
-    // becomes the persistent lock and Caps/Fn stays on with it.
-    private bool _capsFnKeepsStickModifiers;
-    // Long Home press with stick modifiers: Caps/Fn ends together with the
-    // one-shot lock, when the first action or L3/R3 uses it.
-    private bool _capsFnEndsWithClutchLock;
-    // Left-stick modifiers pushed when Home went down or while it is held; a
-    // short or long press locks them (one-shot).
+    // Physical actions after a tap and before a stick modifier, in press order.
+    // Their final mapping is unknown until the layer decision window closes.
+    private Queue<long> _capsFnCandidates;
+    // The remembered layer is never fed back into the physical combo resolver.
+    private bool _homeLayerLockActive;
+    private Layer _homeLockedLayer;
+    private double _homeLockedLayerMs;
+    // Collect stick modifiers only while an unarmed Home press may still be a tap.
     private int _homePressStickMask;
-    // This Home press ended a Home state when it went down, so its release or
-    // long press does nothing more.
-    private bool _homePressEndedState;
+    private bool _collectHomeModifiers;
     // L3 and R3 held together for MouseTurboChordMs switch turbo: a stick
     // button pressed afterwards clicks repeatedly while held.
     private bool _mouseTurboActive;
@@ -76,11 +72,19 @@ internal sealed class MapperForm : Form {
     private bool _prevMute;
     private double _muteDownMs;
     private bool _mutePressHandled;
-    // The first action or L3/R3 press after a consumable Home lock forms owns
-    // the locked modifiers; later presses must not also capture them.
-    private bool _clutchLockClaimed;
-    // Home pressed with no modifier, then a left-stick modifier came before any
-    // Caps/Fn conversion: the original persistent lock, ended only by Home.
+    // Every press that can use a one-shot Home lock (an action position, L3/R3,
+    // touchpad Delete/Backspace) gets the next number, in press order.
+    private long _pressSequence;
+    // The first such press made while a one-shot lock is on owns it (0 = none
+    // yet). Presses made after the owner wait until it has output, so they
+    // neither see nor use the locked modifiers.
+    private long _clutchLockClaimSeq;
+    // A pending Home lock owner or Caps/Fn candidate delayed another output.
+    private bool _outputsWaitForHome;
+    // Touchpad Delete/Backspace presses made after the lock owner, waiting for
+    // it in press order; only the last one can still be physically down.
+    private List<WaitingTouchpadClick> _touchClicksWaiting;
+    // A stick modifier after a tap stays down unless an earlier key converts.
     private bool _clutchLockPersistent;
     private bool _createKeyDown;
     private bool _optionsKeyDown;
@@ -319,6 +323,7 @@ internal sealed class MapperForm : Form {
         FlushPendingMouseButtons(s, now);
         UpdateStickClickChord(s, now);
         UpdateActionButtons(s, now);
+        FlushOutputsWaitingForHome(s, now);
         int wheelDelta = UpdateLeftStickScroll(s, deltaSec);
         int pointerX;
         int pointerY;
@@ -361,54 +366,45 @@ internal sealed class MapperForm : Form {
         return value <= release;
     }
 
-    // Home. With a Home state on (any lock or Caps/Fn), pressing Home ends it at
-    // once, when it goes down, and that press does nothing more.
-    // Otherwise a short press acts when it is released: the left-stick modifiers
-    // pushed when Home went down or while it was held are locked for the next
-    // action (one-shot), and with none it arms Caps/Fn, which a left-stick
-    // modifier pushed before any conversion turns into the persistent lock
-    // (UpdateLeftStick). A long press acts once it is held to HomeLongPressMs and
-    // gives the lock and Caps/Fn together: with stick modifiers pushed, a one-shot
-    // lock plus Caps/Fn, both used up by the first action or L3/R3; with none,
-    // Caps/Fn that a stick modifier pushed later joins as the persistent lock
-    // without ending it.
     private void UpdateClutchButton(ControllerState s, double now) {
-        HomeButtonEvent homeEvent = _clutchButton.Update(s.Home, now, Math.Max(1, _config.HomeLongPressMs));
-        if (homeEvent == HomeButtonEvent.Press) {
-            _homePressStickMask = 0;
-            _homePressEndedState = _clutchButton.Toggled || _capsFnLayerActive;
-            if (_homePressEndedState) EndHomeStates("Home press ends the Home state");
-        }
-        // As in the original Home logic, a stick modifier pushed when Home goes
-        // down or while it is held counts as "modifier first" (one-shot lock).
-        if (s.Home) {
-            foreach (PhysicalKey key in _desiredLeftStickKeys) _homePressStickMask |= ModifierBindingBit(key);
-        }
-        if (_homePressEndedState) return;
-        switch (homeEvent) {
+        switch (_clutchButton.Update(s.Home, now, Math.Max(1, _config.HomeLongPressMs))) {
+            case HomeButtonEvent.Press:
+                // A tap that starts with a short-press state can only cancel it,
+                // even if an action consumes that state before Home goes up.
+                _collectHomeModifiers = !_clutchButton.Toggled && !_capsFnLayerActive;
+                _homePressStickMask = _collectHomeModifiers ? ModifierBindingBit(LiveLeftStickModifier()) : 0;
+                return;
             case HomeButtonEvent.LongPress:
-                if (_homePressStickMask != 0) {
-                    LockHomePressModifiers();
-                    ActivateCapsFnLayer("Home long press");
-                    _capsFnEndsWithClutchLock = true;
-                } else {
-                    ActivateCapsFnLayer("Home long press");
-                    _capsFnKeepsStickModifiers = true;
-                }
+                ToggleHomeLayer();
                 break;
             case HomeButtonEvent.ShortPress:
-                if (_homePressStickMask != 0) {
+                if (!_collectHomeModifiers) {
+                    EndHomeShortPressState();
+                } else if (_homePressStickMask != 0) {
                     LockHomePressModifiers();
                 } else {
                     ActivateCapsFnLayer("Home");
                 }
                 break;
+            default:
+                return;
         }
+        _collectHomeModifiers = false;
+        _homePressStickMask = 0;
+    }
+
+    private void ToggleHomeLayer() {
+        _homeLayerLockActive = !_homeLayerLockActive;
+        _homeLockedLayer = Layer.Base;
+        _homeLockedLayerMs = 0;
+        // A virtual lock/unlock is not a shoulder release with post-grace.
+        _previousActionLayer = Layer.Base;
+        ClearLastReleasedActionLayer();
     }
 
     private void LockHomePressModifiers() {
         _clutchButton.Toggled = true;
-        _clutchLockClaimed = false;
+        _clutchLockClaimSeq = 0;
         foreach (PhysicalKey key in ModifierBindingKeys()) {
             if ((_homePressStickMask & ModifierBindingBit(key)) != 0) AccumulateLeftStickKey(key);
         }
@@ -416,28 +412,44 @@ internal sealed class MapperForm : Form {
 
     // The locked keys go up in UpdateLeftStick this same tick, apart from the
     // one the stick is still pushing; an L3/R3 still held keeps its bound ones.
-    private void EndHomeStates(string reason) {
+    private void EndHomeShortPressState() {
         if (_clutchButton.Toggled) {
             _clutchButton.DeactivateToggle();
-            _clutchLockClaimed = false;
+            _clutchLockClaimSeq = 0;
             _clutchLockPersistent = false;
         }
-        DeactivateCapsFnLayer(reason);
+        DeactivateCapsFnLayer("Home tap cancels Caps/Fn");
     }
 
-    // The persistent lock is never used up by an action; only Home ends it.
+    // Only the one-shot lock assigns its modifiers to a single action.
     private bool IsClutchLockConsumable() {
         return _clutchButton.Toggled && !_clutchLockPersistent;
     }
 
+    private long NextPressSeq() {
+        return ++_pressSequence;
+    }
+
     // Applied when an action position or L3/R3 press captures its modifiers.
-    private int ClaimClutchLockModifiers(int mask) {
+    private int ClaimClutchLockModifiers(int mask, long pressSeq) {
         if (!IsClutchLockConsumable()) return mask;
-        if (!_clutchLockClaimed) {
-            _clutchLockClaimed = true;
+        if (_clutchLockClaimSeq == 0) {
+            _clutchLockClaimSeq = pressSeq;
             return mask;
         }
         return mask & ~ClutchLockOnlyModifierMask();
+    }
+
+    // A press made after the one-shot lock's owner outputs only after the owner
+    // has, so the locked modifiers it holds belong to the owner alone.
+    private bool WaitsForClutchLockOwner(long pressSeq) {
+        return IsClutchLockConsumable() && _clutchLockClaimSeq != 0 && pressSeq > _clutchLockClaimSeq;
+    }
+
+    // The owner went away without output (unmapped key, silenced stick click):
+    // the lock stays on for the next press.
+    private void DropClutchLockClaim(long pressSeq) {
+        if (pressSeq != 0 && _clutchLockClaimSeq == pressSeq) _clutchLockClaimSeq = 0;
     }
 
     // Locked modifiers other than the one the left stick is physically pushing now.
@@ -523,16 +535,16 @@ internal sealed class MapperForm : Form {
             _leftStickScroll.Reset();
         }
 
-        // Caps/Fn armed by Home, then a left-stick modifier comes first: the lock
-        // becomes persistent - this modifier and every one pushed after it stay
-        // held through any number of actions until the next Home press. After a
-        // short press Home keeps its original meaning and Caps/Fn ends; after a
-        // long press Caps/Fn stays on for one conversion with the lock.
+        if (_collectHomeModifiers) _homePressStickMask |= ModifierBindingBit(LiveLeftStickModifier());
+
+        // Only a stick modifier following an unmodified tap starts a persistent lock.
         if (_capsFnLayerActive && !_clutchButton.Toggled && IsLeftStickModifierDirection(_leftDirection)) {
-            if (!_capsFnKeepsStickModifiers) DeactivateCapsFnLayer("Left-stick modifier first: persistent Home lock");
+            // Keep the modifier down provisionally if an earlier key may still
+            // use Caps/Fn. Its conversion wins even if Alt arrived before output.
+            if (!HasCapsFnCandidates()) DeactivateCapsFnLayer("Left-stick modifier first: persistent Home lock");
             _clutchButton.Toggled = true;
             _clutchLockPersistent = true;
-            _clutchLockClaimed = false;
+            _clutchLockClaimSeq = 0;
         }
 
         bool clutch = IsClutchActive();
@@ -561,6 +573,12 @@ internal sealed class MapperForm : Form {
                 desiredKeys.AddRange(_accumulatedModifiers);
             } else {
                 _accumulatedModifiers.Clear();
+            }
+        }
+        // Avoid a lone Win/Alt tap if the stick is released before a short Home press.
+        if (_collectHomeModifiers && _homePressStickMask != 0) {
+            foreach (PhysicalKey key in ModifierBindingKeys()) {
+                if ((_homePressStickMask & ModifierBindingBit(key)) != 0) AddUnique(desiredKeys, key);
             }
         }
 
@@ -729,10 +747,21 @@ internal sealed class MapperForm : Form {
             ResetTouchGesture();
             TouchpadClickResolution click = ResolveTouchpadClick(s, _config);
             if (click.Kind == TouchpadClickKind.Key && click.Key != PhysicalKey.None) {
-                PressTouchpadClickKey(click.Key, now);
+                long pressSeq = IsTouchpadLockConsumerKey(click.Key) ? NextPressSeq() : 0;
+                if (pressSeq != 0 && WaitsForClutchLockOwner(pressSeq)) {
+                    (_touchClicksWaiting ??= new List<WaitingTouchpadClick>()).Add(new WaitingTouchpadClick { Key = click.Key, PressSeq = pressSeq });
+                    _outputsWaitForHome = true;
+                } else {
+                    PressTouchpadClickKey(click.Key, now, pressSeq);
+                }
             }
         } else if (!s.TouchClick && _prevTouchClick) {
             if (!_touchClickBlockedByGesture) {
+                if (HasWaitingTouchpadClicks()) {
+                    WaitingTouchpadClick last = _touchClicksWaiting[_touchClicksWaiting.Count - 1];
+                    last.Released = true;
+                    _touchClicksWaiting[_touchClicksWaiting.Count - 1] = last;
+                }
                 ReleaseTouchpadClickKey();
             }
             _touchClickBlockedByGesture = false;
@@ -741,9 +770,14 @@ internal sealed class MapperForm : Form {
         }
 
         _prevTouchClick = s.TouchClick;
+        FlushWaitingTouchpadClick(now);
     }
 
-    private void PressTouchpadClickKey(PhysicalKey key, double now) {
+    // Delete and Backspace use up a one-shot Home lock like an action does:
+    // the locked modifiers wrap only their first KeyDown. Caps Lock does not.
+    // Caps/Fn stays independent of the touchpad.
+    private void PressTouchpadClickKey(PhysicalKey key, double now, long pressSeq) {
+        if (pressSeq != 0) ClaimClutchLockModifiers(0, pressSeq);
         _injector.CurrentSource = "TouchpadClick";
         _injector.CurrentReason = "Touchpad click " + key;
         _injector.KeyDown(key);
@@ -752,6 +786,30 @@ internal sealed class MapperForm : Form {
         if (IsTouchpadClickRepeatKey(key)) {
             _touchClickNextRepeatMs = now + KeyRepeatDelayMs();
         }
+        if (pressSeq != 0) ReleaseClutchAfterAction(ClutchConsumer.TouchpadDeleteOrBackspace, pressSeq);
+    }
+
+    // A Delete/Backspace pressed after the lock owner goes out once the owner
+    // has: held, or as one complete tap if the touchpad was already released.
+    private void FlushWaitingTouchpadClick(double now) {
+        while (HasWaitingTouchpadClicks()) {
+            WaitingTouchpadClick waiting = _touchClicksWaiting[0];
+            if (WaitsForClutchLockOwner(waiting.PressSeq)) {
+                _outputsWaitForHome = true;
+                return;
+            }
+            _touchClicksWaiting.RemoveAt(0);
+            PressTouchpadClickKey(waiting.Key, now, waiting.PressSeq);
+            if (waiting.Released) ReleaseTouchpadClickKey();
+        }
+    }
+
+    private bool HasWaitingTouchpadClicks() {
+        return _touchClicksWaiting != null && _touchClicksWaiting.Count > 0;
+    }
+
+    private static bool IsTouchpadLockConsumerKey(PhysicalKey key) {
+        return key == PhysicalKey.Delete || key == PhysicalKey.Backspace;
     }
 
     private void ReleaseTouchpadClickKey() {
@@ -1670,14 +1728,30 @@ internal sealed class MapperForm : Form {
         }
     }
 
-    private void UpdateActionButtons(ControllerState s, double now) {
-        bool[] currentDown = new bool[] { s.Up, s.Right, s.Square, s.Triangle, s.Left, s.Down, s.Cross, s.Circle };
-        Layer rawLayer = _mapping.Resolve(s.L1, s.R1, _l2Pressed, _r2Pressed, _l1DownMs, _r1DownMs, _l2DownMs, _r2DownMs, _config.ComboLayerWindowMs);
-        Layer layer = rawLayer;
+    private Layer ResolveActionLayer(ControllerState s, double now, out double layerMs) {
+        Layer layer = _mapping.Resolve(s.L1, s.R1, _l2Pressed, _r2Pressed, _l1DownMs, _r1DownMs, _l2DownMs, _r2DownMs, _config.ComboLayerWindowMs);
         ConsumeComboComponents(layer);
         layer = FilterConsumedSingleLayer(layer, s.L1, s.R1, _l2Pressed, _r2Pressed);
-        double layerMs = LayerTimestamp(layer);
-        RememberReleasedActionLayer(layer, now);
+        layerMs = LayerTimestamp(layer);
+        if (!_homeLayerLockActive) {
+            RememberReleasedActionLayer(layer, now);
+            return layer;
+        }
+
+        // Releasing a newer shoulder can expose an older one. Only a newer
+        // physical press (including a combo's second component) replaces the lock.
+        if (layer != Layer.Base && layer != Layer.Reserved &&
+            (_homeLockedLayer == Layer.Base || layerMs > _homeLockedLayerMs)) {
+            _homeLockedLayer = layer;
+            _homeLockedLayerMs = layerMs;
+        }
+        layerMs = _homeLockedLayerMs;
+        return _homeLockedLayer;
+    }
+
+    private void UpdateActionButtons(ControllerState s, double now) {
+        bool[] currentDown = new bool[] { s.Up, s.Right, s.Square, s.Triangle, s.Left, s.Down, s.Cross, s.Circle };
+        Layer layer = ResolveActionLayer(s, now, out double layerMs);
 
         for (int i = 0; i < 8; i++) {
             bool prev = _prevDown[i];
@@ -1700,7 +1774,11 @@ internal sealed class MapperForm : Form {
             if (hold.Pending) {
                 UpdatePendingActionDecision(ref hold, layer, layerMs, now);
                 if (hold.PendingReady && !HasReleasedActionPendings(i)) {
-                    FlushPendingAction(i, ref hold, now);
+                    if (ActionWaitsForHome(hold.PressSeq)) {
+                        _outputsWaitForHome = true;
+                    } else {
+                        FlushPendingAction(i, ref hold, now);
+                    }
                 }
                 _holds[i] = hold;
                 _prevDown[i] = curr;
@@ -1724,12 +1802,12 @@ internal sealed class MapperForm : Form {
                 if (!key.IsNone) {
                     CancelOtherLayerHolds(i, initialLayer);
                     if (IsIndependentHeldKey(i, initialLayer, key)) {
-                        PressHeldKey(i, key, "Button " + ActionButtonName(i) + " held key", ref hold, initialLayer, now, initialAction.FnTranslated, 0);
+                        PressHeldKey(i, key, "Button " + ActionButtonName(i) + " held key", ref hold, initialLayer, now, initialAction.FnTranslated, 0, 0);
                     } else if (layer != Layer.Base || IsFunctionKey(key)) {
-                        TapActionKey(i, key, "Button " + ActionButtonName(i) + " virtual tap", initialAction.FnTranslated);
+                        TapActionKey(i, key, "Button " + ActionButtonName(i) + " virtual tap", initialAction.FnTranslated, 0);
                         hold.SuppressUntilRelease = true;
                     } else {
-                        PressActionKey(i, key, "Button " + ActionButtonName(i), ref hold, layer, IsBaseRepeatableAction(i, layer), now, initialAction.FnTranslated);
+                        PressActionKey(i, key, "Button " + ActionButtonName(i), ref hold, layer, IsBaseRepeatableAction(i, layer), now, initialAction.FnTranslated, 0);
                     }
                 }
 
@@ -1760,14 +1838,14 @@ internal sealed class MapperForm : Form {
                 if (hold.Key != currentLayerKey) {
                     if (!currentLayerKey.IsNone) CancelOtherLayerHolds(i, layer);
                     if (IsIndependentHeldKey(i, layer, currentLayerKey)) {
-                        PressHeldKey(i, currentLayerKey, "Button " + ActionButtonName(i) + " layer change held key", ref hold, layer, now, layerAction.FnTranslated, 0);
+                        PressHeldKey(i, currentLayerKey, "Button " + ActionButtonName(i) + " layer change held key", ref hold, layer, now, layerAction.FnTranslated, 0, 0);
                         _holds[i] = hold;
                         _prevDown[i] = curr;
                         continue;
                     }
                     if (layer != Layer.Base || IsFunctionKey(currentLayerKey)) {
                         if (!currentLayerKey.IsNone) {
-                            TapActionKey(i, currentLayerKey, "Button " + ActionButtonName(i) + " layer change virtual tap", layerAction.FnTranslated);
+                            TapActionKey(i, currentLayerKey, "Button " + ActionButtonName(i) + " layer change virtual tap", layerAction.FnTranslated, 0);
                             hold.Key = currentLayerKey;
                             hold.KeyLayer = layer;
                             hold.KeyIsDown = false;
@@ -1780,7 +1858,7 @@ internal sealed class MapperForm : Form {
                     }
 
                     if (!currentLayerKey.IsNone) {
-                        PressActionKey(i, currentLayerKey, "Button " + ActionButtonName(i) + " layer change press", ref hold, layer, IsBaseRepeatableAction(i, layer), now, layerAction.FnTranslated);
+                        PressActionKey(i, currentLayerKey, "Button " + ActionButtonName(i) + " layer change press", ref hold, layer, IsBaseRepeatableAction(i, layer), now, layerAction.FnTranslated, 0);
                     }
 
                     hold.Key = currentLayerKey;
@@ -1849,7 +1927,11 @@ internal sealed class MapperForm : Form {
         hold.PendingLayer = initialLayer;
         hold.PendingLayerMs = initialLayer == layer ? layerMs : LayerTimestamp(initialLayer);
         hold.PendingSinceMs = now;
-        hold.PendingModifierMask = ClaimClutchLockModifiers(CaptureCurrentBindingModifiers());
+        hold.PressSeq = NextPressSeq();
+        if (_capsFnLayerActive && !_clutchLockPersistent) {
+            (_capsFnCandidates ??= new Queue<long>()).Enqueue(hold.PressSeq);
+        }
+        hold.PendingModifierMask = ClaimClutchLockModifiers(CaptureCurrentBindingModifiers(), hold.PressSeq);
         InitializePendingTrace(ref hold, layer, layerMs, now);
         return hold;
     }
@@ -1875,6 +1957,10 @@ internal sealed class MapperForm : Form {
         // A prior press can wait longer for a single layer's combo window.
         // Freeze each later decision at its own deadline, but emit in press order.
         while (pending.Count > 0 && pending[0].PendingReady) {
+            if (ActionWaitsForHome(pending[0].PressSeq)) {
+                _outputsWaitForHome = true;
+                break;
+            }
             ButtonHold hold = pending[0];
             FlushPendingAction(index, ref hold, now);
             pending.RemoveAt(0);
@@ -1892,13 +1978,31 @@ internal sealed class MapperForm : Form {
         hold.PendingReady = true;
     }
 
+    private bool HasCapsFnCandidates() {
+        return _capsFnCandidates != null && _capsFnCandidates.Count != 0;
+    }
+
+    private bool ActionWaitsForHome(long pressSeq) {
+        return WaitsForClutchLockOwner(pressSeq) || (HasCapsFnCandidates() && pressSeq > _capsFnCandidates.Peek());
+    }
+
     private void FlushPendingAction(int index, ref ButtonHold hold, double now) {
         Layer resolvedLayer = hold.PendingResolvedLayer;
-        ResolvedActionStroke action = ResolveActionStroke(_mapping.Lookup(resolvedLayer, (ActionButton)index));
+        KeyStroke mapped = _mapping.Lookup(resolvedLayer, (ActionButton)index);
+        // A pending press from before the tap cannot consume the new conversion.
+        ResolvedActionStroke action = new ResolvedActionStroke(mapped, false);
+        if (HasCapsFnCandidates() && _capsFnCandidates.Peek() == hold.PressSeq) {
+            _capsFnCandidates.Dequeue();
+            action = ResolveActionStroke(mapped);
+            if (!action.FnTranslated && !HasCapsFnCandidates() && _clutchLockPersistent) {
+                DeactivateCapsFnLayer("No earlier key converted: keep persistent Home lock");
+            }
+        }
         KeyStroke key = action.Stroke;
         if (key.IsNone) {
             // A held physical press must not enter the layer-change fallback
             // after its decision window has already been consumed.
+            DropClutchLockClaim(hold.PressSeq);
             bool released = hold.PendingReleased;
             hold = new ButtonHold();
             hold.SuppressUntilRelease = !released;
@@ -1906,23 +2010,24 @@ internal sealed class MapperForm : Form {
         }
 
         bool releasedPending = hold.PendingReleased;
+        long pressSeq = hold.PressSeq;
         hold.Pending = false;
         hold.PendingReady = false;
         hold.PendingReleased = false;
         CancelOtherLayerHolds(index, resolvedLayer);
         if (!releasedPending && IsIndependentHeldKey(index, resolvedLayer, key)) {
-            PressHeldKey(index, key, "Button " + ActionButtonName(index) + " held key", ref hold, resolvedLayer, now, action.FnTranslated, hold.PendingModifierMask);
+            PressHeldKey(index, key, "Button " + ActionButtonName(index) + " held key", ref hold, resolvedLayer, now, action.FnTranslated, hold.PendingModifierMask, pressSeq);
             return;
         }
         if (IsLetterKey(key.Key)) {
             // A press released before its decision stays one complete tap.
             // (A released Base arrow or face button keeps its original press + release below.)
-            TapStickyActionKey(index, key, "Button " + ActionButtonName(index) + " virtual tap", action.FnTranslated, hold.PendingModifierMask);
+            TapStickyActionKey(index, key, "Button " + ActionButtonName(index) + " virtual tap", action.FnTranslated, hold.PendingModifierMask, pressSeq);
             hold = new ButtonHold();
             return;
         }
         if (resolvedLayer != Layer.Base || IsFunctionKey(key)) {
-            TapStickyActionKey(index, key, "Button " + ActionButtonName(index) + " virtual tap", action.FnTranslated, hold.PendingModifierMask);
+            TapStickyActionKey(index, key, "Button " + ActionButtonName(index) + " virtual tap", action.FnTranslated, hold.PendingModifierMask, pressSeq);
             if (releasedPending) {
                 hold = new ButtonHold();
             } else {
@@ -1934,7 +2039,7 @@ internal sealed class MapperForm : Form {
         }
 
         PressStickyActionKey(index, key, "Button " + ActionButtonName(index), ref hold, resolvedLayer,
-            !releasedPending && IsBaseRepeatableAction(index, resolvedLayer), now, action.FnTranslated, hold.PendingModifierMask);
+            !releasedPending && IsBaseRepeatableAction(index, resolvedLayer), now, action.FnTranslated, hold.PendingModifierMask, pressSeq);
         if (releasedPending) {
             ReleaseActionKey(index, key, "Button " + ActionButtonName(index) + " release after layer settle");
             ReleaseBoundModifiers(hold.StickyModifierMask, ActionSource(index));
@@ -2299,15 +2404,15 @@ internal sealed class MapperForm : Form {
         return layer == Layer.R1L1 || layer == Layer.R2L2 || layer == Layer.L1R2 || layer == Layer.R1L2;
     }
 
-    private void PressStickyActionKey(int index, KeyStroke key, string reason, ref ButtonHold hold, Layer keyLayer, bool repeatable, double now, bool fnTranslated, int modifierMask) {
+    private void PressStickyActionKey(int index, KeyStroke key, string reason, ref ButtonHold hold, Layer keyLayer, bool repeatable, double now, bool fnTranslated, int modifierMask, long pressSeq) {
         AcquireBoundModifiers(modifierMask, ActionSource(index));
-        PressActionKey(index, key, reason, ref hold, keyLayer, repeatable, now, fnTranslated);
+        PressActionKey(index, key, reason, ref hold, keyLayer, repeatable, now, fnTranslated, pressSeq);
         hold.StickyModifierMask = modifierMask;
     }
 
-    private void TapStickyActionKey(int index, KeyStroke key, string reason, bool fnTranslated, int modifierMask) {
+    private void TapStickyActionKey(int index, KeyStroke key, string reason, bool fnTranslated, int modifierMask, long pressSeq) {
         AcquireBoundModifiers(modifierMask, ActionSource(index));
-        TapActionKey(index, key, reason, fnTranslated);
+        TapActionKey(index, key, reason, fnTranslated, pressSeq);
         ReleaseBoundModifiers(modifierMask, ActionSource(index));
     }
 
@@ -2342,6 +2447,9 @@ internal sealed class MapperForm : Form {
         foreach (PhysicalKey key in _desiredLeftStickKeys) {
             mask |= ModifierBindingBit(key);
         }
+        // Until the earlier action resolves, only physically held modifiers
+        // may bind to a new press. A provisional Alt must not leak past F4.
+        if (_capsFnLayerActive && _clutchLockPersistent) mask &= ~ClutchLockOnlyModifierMask();
         if (_prevCreate) mask |= ModifierBindingBit(PhysicalKey.RAlt);
         if (_prevOptions) mask |= ModifierBindingBit(PhysicalKey.RCtrl);
         return mask;
@@ -2403,7 +2511,7 @@ internal sealed class MapperForm : Form {
         }
     }
 
-    private void PressActionKey(int index, KeyStroke key, string reason, ref ButtonHold hold, Layer keyLayer, bool repeatable, double now, bool fnTranslated) {
+    private void PressActionKey(int index, KeyStroke key, string reason, ref ButtonHold hold, Layer keyLayer, bool repeatable, double now, bool fnTranslated, long pressSeq) {
         string source = ActionSource(index);
         string btn = ActionButtonName(index);
         _injector.CurrentSource = source;
@@ -2417,7 +2525,7 @@ internal sealed class MapperForm : Form {
         hold.RepeatEnabled = repeatable;
         hold.KeyDownMs = now;
         hold.NextRepeatMs = now + KeyRepeatDelayMs();
-        CompleteAction(fnTranslated, ClutchConsumer.ActionPosition);
+        CompleteAction(fnTranslated, ClutchConsumer.ActionPosition, pressSeq);
     }
 
     // Letters of every layer and the eight Base keys (arrows and face buttons)
@@ -2436,7 +2544,7 @@ internal sealed class MapperForm : Form {
     // window, a one-shot Home lock and Caps/Fn's Shift wrap
     // only this first KeyDown; the held key and its repeats follow the live
     // modifier keys.
-    private void PressHeldKey(int index, KeyStroke key, string reason, ref ButtonHold hold, Layer keyLayer, double now, bool fnTranslated, int modifierMask) {
+    private void PressHeldKey(int index, KeyStroke key, string reason, ref ButtonHold hold, Layer keyLayer, double now, bool fnTranslated, int modifierMask, long pressSeq) {
         string source = ActionSource(index);
         AcquireBoundModifiers(modifierMask, source);
         _injector.CurrentSource = source;
@@ -2445,7 +2553,7 @@ internal sealed class MapperForm : Form {
         if (key.Shift) _injector.KeyDown(PhysicalKey.LShift);
         _injector.KeyDown(key.Key);
         if (key.Shift) _injector.KeyUp(PhysicalKey.LShift);
-        CompleteAction(fnTranslated, ClutchConsumer.ActionPosition);
+        CompleteAction(fnTranslated, ClutchConsumer.ActionPosition, pressSeq);
         ReleaseBoundModifiers(modifierMask, source);
         hold.Key = KeyStroke.Of(key.Key);
         hold.KeyLayer = keyLayer;
@@ -2482,21 +2590,27 @@ internal sealed class MapperForm : Form {
         return held.KeyLayer == Layer.Base && held.RepeatEnabled && held.KeyIsDown;
     }
 
-    private void TapActionKey(int index, KeyStroke key, string reason, bool fnTranslated) {
+    private void TapActionKey(int index, KeyStroke key, string reason, bool fnTranslated, long pressSeq) {
         string source = ActionSource(index);
         string btn = ActionButtonName(index);
         _injector.CurrentSource = source;
         _injector.CurrentReason = reason;
         DebugSources("Source=" + source + " Button=" + btn + " Mode=Tap -> " + MappingEngine.KeyName(key));
         _injector.KeyTap(key.Key, key.Shift, false, false, false);
-        CompleteAction(fnTranslated, ClutchConsumer.ActionPosition);
+        CompleteAction(fnTranslated, ClutchConsumer.ActionPosition, pressSeq);
     }
 
-    private void CompleteAction(bool fnTranslated, ClutchConsumer clutchConsumer) {
+    private void CompleteAction(bool fnTranslated, ClutchConsumer clutchConsumer, long pressSeq) {
         if (_capsFnLayerActive && ShouldDeactivateCapsFnAfterAction(fnTranslated)) {
             DeactivateCapsFnLayer("Caps/Fn translated action complete");
+            if (_clutchLockPersistent) {
+                // A later stick modifier belongs to the binding window, not a lock.
+                _clutchButton.DeactivateToggle();
+                _clutchLockPersistent = false;
+                ReleaseInactiveClutchModifiers();
+            }
         }
-        ReleaseClutchAfterAction(clutchConsumer);
+        ReleaseClutchAfterAction(clutchConsumer, pressSeq);
     }
 
     internal static bool ShouldDeactivateCapsFnAfterAction(bool fnTranslated) {
@@ -2504,17 +2618,21 @@ internal sealed class MapperForm : Form {
     }
 
     internal static bool CanConsumeClutchToggle(ClutchConsumer consumer) {
-        return consumer == ClutchConsumer.ActionPosition || consumer == ClutchConsumer.MouseButton;
+        return consumer == ClutchConsumer.ActionPosition ||
+               consumer == ClutchConsumer.MouseButton ||
+               consumer == ClutchConsumer.TouchpadDeleteOrBackspace;
     }
 
-    private void ReleaseClutchAfterAction(ClutchConsumer consumer) {
+    // The one-shot lock is used up by its owner's output. With no owner yet (a
+    // press made before the lock was on), the first output uses it up. A press
+    // made before the owner, output while the owner still waits, leaves it.
+    private void ReleaseClutchAfterAction(ClutchConsumer consumer, long pressSeq) {
         if (!CanConsumeClutchToggle(consumer)) return;
-        if (_clutchButton.Toggled && !_clutchLockPersistent) {
-            _clutchButton.DeactivateToggle();
-            _clutchLockClaimed = false;
-            if (_capsFnEndsWithClutchLock) DeactivateCapsFnLayer("Home long press lock used");
-            ReleaseInactiveClutchModifiers();
-        }
+        if (!IsClutchLockConsumable()) return;
+        if (_clutchLockClaimSeq != 0 && _clutchLockClaimSeq != pressSeq) return;
+        _clutchButton.DeactivateToggle();
+        _clutchLockClaimSeq = 0;
+        ReleaseInactiveClutchModifiers();
     }
 
     private void ReleaseActionKey(int index, KeyStroke key, string reason) {
@@ -2593,7 +2711,8 @@ internal sealed class MapperForm : Form {
     private void UpdateMouseButton(int button, string name, bool down, double now, ref MouseButtonHold hold) {
         if (down && !hold.PreviousPhysicalDown) {
             hold.Presses ??= new Queue<PendingMousePress>();
-            hold.Presses.Enqueue(new PendingMousePress(now, ClaimClutchLockModifiers(CaptureCurrentBindingModifiers())));
+            long pressSeq = NextPressSeq();
+            hold.Presses.Enqueue(new PendingMousePress(now, pressSeq, ClaimClutchLockModifiers(CaptureCurrentBindingModifiers(), pressSeq)));
             if (button == 1 && _config.R3FreezeMs > 0) {
                 // The click waits for the modifier-binding window, but pressing
                 // R3 deflects the stick now: freeze from the physical press until
@@ -2614,26 +2733,41 @@ internal sealed class MapperForm : Form {
 
     private void FlushPendingMouseButton(int button, string name, bool physicallyDown, double now, ref MouseButtonHold hold) {
         if (hold.Presses == null) return;
-        while (hold.Presses.TryPeek(out var press) && now - press.DownMs >= _config.ModifierBindingWindowMs) {
-            hold.Presses.Dequeue();
-            AcquireBoundModifiers(press.ModifierMask, "StickClick");
-            _injector.CurrentSource = "StickClick";
-            _injector.CurrentReason = name;
-            _injector.MouseButton(button, true);
-            hold.OutputDown = true;
-            hold.StickyModifierMask = press.ModifierMask;
-            if (button == 1) _mouseFreezeUntilMs = Math.Max(_mouseFreezeUntilMs, now + _config.R3FreezeMs);
-            ReleaseClutchAfterAction(ClutchConsumer.MouseButton);
-
-            // A later press means this one was physically released, even during a drag.
-            if (hold.Presses.Count > 0 || !physicallyDown) {
-                ReleaseMouseButton(button, name, ref hold);
-            } else if (_mouseTurboActive) {
-                hold.Turbo = true;
-                hold.TurboNextMs = now + MouseTurboHalfIntervalMs();
-            }
+        bool waitsForOwner;
+        while (IsMousePressReady(hold, now, out waitsForOwner)) {
+            FlushMousePress(button, name, physicallyDown, now, ref hold);
         }
+        if (waitsForOwner) _outputsWaitForHome = true;
         if (hold.Turbo && physicallyDown) UpdateMouseTurbo(button, name, ref hold, now);
+    }
+
+    // The oldest queued press has finished its binding window and does not
+    // wait for the one-shot lock's owner.
+    private bool IsMousePressReady(MouseButtonHold hold, double now, out bool waitsForOwner) {
+        waitsForOwner = false;
+        if (hold.Presses == null || !hold.Presses.TryPeek(out var press) || now - press.DownMs < _config.ModifierBindingWindowMs) return false;
+        waitsForOwner = WaitsForClutchLockOwner(press.PressSeq);
+        return !waitsForOwner;
+    }
+
+    private void FlushMousePress(int button, string name, bool physicallyDown, double now, ref MouseButtonHold hold) {
+        PendingMousePress press = hold.Presses.Dequeue();
+        AcquireBoundModifiers(press.ModifierMask, "StickClick");
+        _injector.CurrentSource = "StickClick";
+        _injector.CurrentReason = name;
+        _injector.MouseButton(button, true);
+        hold.OutputDown = true;
+        hold.StickyModifierMask = press.ModifierMask;
+        if (button == 1) _mouseFreezeUntilMs = Math.Max(_mouseFreezeUntilMs, now + _config.R3FreezeMs);
+        ReleaseClutchAfterAction(ClutchConsumer.MouseButton, press.PressSeq);
+
+        // A later press means this one was physically released, even during a drag.
+        if (hold.Presses.Count > 0 || !physicallyDown) {
+            ReleaseMouseButton(button, name, ref hold);
+        } else if (_mouseTurboActive) {
+            hold.Turbo = true;
+            hold.TurboNextMs = now + MouseTurboHalfIntervalMs();
+        }
     }
 
     // L3 and R3 are independent mouse buttons; held together for MouseTurboChordMs
@@ -2659,8 +2793,67 @@ internal sealed class MapperForm : Form {
         SilenceStickClick(1, "R3", ref _rightMouseButton);
     }
 
+    // After the earlier Home action resolves, drain ready outputs in press order
+    // within this same tick.
+    private void FlushOutputsWaitingForHome(ControllerState s, double now) {
+        if (!_outputsWaitForHome) return;
+        _outputsWaitForHome = false;
+        while (true) {
+            long best = long.MaxValue;
+            int action = -1;
+            int mouse = -1;
+            bool touchpad = false;
+            for (int i = 0; i < _holds.Length; i++) {
+                ButtonHold candidate;
+                if (HasReleasedActionPendings(i)) candidate = _releasedActionPendings[i][0];
+                else if (_holds[i].Pending) candidate = _holds[i];
+                else continue;
+                if (!candidate.PendingReady || ActionWaitsForHome(candidate.PressSeq) || candidate.PressSeq >= best) continue;
+                best = candidate.PressSeq;
+                action = i;
+            }
+            for (int button = 0; button < 2; button++) {
+                MouseButtonHold hold = button == 0 ? _leftMouseButton : _rightMouseButton;
+                if (!IsMousePressReady(hold, now, out _) || hold.Presses.Peek().PressSeq >= best) continue;
+                best = hold.Presses.Peek().PressSeq;
+                mouse = button;
+                action = -1;
+            }
+            if (HasWaitingTouchpadClicks() && !WaitsForClutchLockOwner(_touchClicksWaiting[0].PressSeq) &&
+                _touchClicksWaiting[0].PressSeq < best) {
+                touchpad = true;
+                action = -1;
+                mouse = -1;
+            }
+
+            if (action >= 0) {
+                if (HasReleasedActionPendings(action)) {
+                    List<ButtonHold> pending = _releasedActionPendings[action];
+                    ButtonHold hold = pending[0];
+                    FlushPendingAction(action, ref hold, now);
+                    pending.RemoveAt(0);
+                } else {
+                    ButtonHold hold = _holds[action];
+                    FlushPendingAction(action, ref hold, now);
+                    _holds[action] = hold;
+                }
+            } else if (mouse == 0) {
+                FlushMousePress(0, "L3", s.L3, now, ref _leftMouseButton);
+            } else if (mouse == 1) {
+                FlushMousePress(1, "R3", s.R3, now, ref _rightMouseButton);
+            } else if (touchpad) {
+                FlushWaitingTouchpadClick(now);
+            } else {
+                return;
+            }
+        }
+    }
+
     private void SilenceStickClick(int button, string name, ref MouseButtonHold hold) {
-        if (hold.Presses != null) hold.Presses.Clear();
+        if (hold.Presses != null) {
+            foreach (PendingMousePress press in hold.Presses) DropClutchLockClaim(press.PressSeq);
+            hold.Presses.Clear();
+        }
         if (hold.OutputDown || hold.Turbo) ReleaseMouseButton(button, name + " turbo chord", ref hold);
     }
 
@@ -2759,17 +2952,14 @@ internal sealed class MapperForm : Form {
         _injector.CurrentSource = source;
         _injector.CurrentReason = "Caps/Fn layer on";
         _capsFnLayerActive = true;
-        _capsFnKeepsStickModifiers = false;
-        _capsFnEndsWithClutchLock = false;
     }
 
     private void DeactivateCapsFnLayer(string reason) {
-        _capsFnKeepsStickModifiers = false;
-        _capsFnEndsWithClutchLock = false;
         if (!_capsFnLayerActive) return;
         _injector.CurrentSource = "CapsFnLayer";
         _injector.CurrentReason = reason;
         _capsFnLayerActive = false;
+        _capsFnCandidates?.Clear();
     }
 
     private void UpdateEmergency(ControllerState s, double now) {
@@ -2840,7 +3030,12 @@ internal sealed class MapperForm : Form {
         _stickChordActive = false;
         _stickChordFired = false;
         _homePressStickMask = 0;
-        _homePressEndedState = false;
+        _collectHomeModifiers = false;
+        _homeLayerLockActive = false;
+        _homeLockedLayer = Layer.Base;
+        _homeLockedLayerMs = 0;
+        _touchClicksWaiting?.Clear();
+        _outputsWaitForHome = false;
         for (int i = 0; i < _holds.Length; i++) _holds[i] = new ButtonHold();
         for (int i = 0; i < _prevDown.Length; i++) _prevDown[i] = false;
         _prevL1 = false;
@@ -2868,7 +3063,7 @@ internal sealed class MapperForm : Form {
         _l2Pressed = false;
         _r2Pressed = false;
         _clutchButton.Reset();
-        _clutchLockClaimed = false;
+        _clutchLockClaimSeq = 0;
         _clutchLockPersistent = false;
         _prevClutchActive = false;
         _touchGesture.Reset();
@@ -2967,7 +3162,8 @@ internal sealed class MapperForm : Form {
     internal enum ClutchConsumer {
         ActionPosition,
         MouseButton,
-        TouchpadClick
+        TouchpadDeleteOrBackspace,
+        TouchpadCapsLock
     }
 
     private enum TouchGestureShortcut {
@@ -3109,16 +3305,25 @@ internal sealed class MapperForm : Form {
         public int StickyModifierMask;
         public bool RepeatEnabled;
         public double NextRepeatMs;
+        public long PressSeq;
     }
 
     private sealed class PendingMousePress {
         public readonly double DownMs;
+        public readonly long PressSeq;
         public int ModifierMask;
 
-        public PendingMousePress(double downMs, int modifierMask) {
+        public PendingMousePress(double downMs, long pressSeq, int modifierMask) {
             DownMs = downMs;
+            PressSeq = pressSeq;
             ModifierMask = modifierMask;
         }
+    }
+
+    private struct WaitingTouchpadClick {
+        public PhysicalKey Key;
+        public long PressSeq;
+        public bool Released;
     }
 
     private struct MouseButtonHold {

@@ -92,7 +92,7 @@ static class Program {
         Equal(40, configType.GetField("ModifierBindingWindowMs").GetValue(config), "independent modifier binding window default");
         Equal(40.0, RequiredMethod(mapper, "PendingActionDecisionDelayMs").Invoke(null, new[] { config }), "by default an action is decided 40 ms after its press (modifier window aligned with the layer grace)");
         Equal(250, configType.GetField("MuteLongPressMs").GetValue(config), "Mute long press default");
-        Equal(250, configType.GetField("HomeLongPressMs").GetValue(config), "Home long press default (lock + Caps/Fn)");
+        Equal(250, configType.GetField("HomeLongPressMs").GetValue(config), "Home long press default (layer lock)");
         Equal(250, configType.GetField("MouseTurboChordMs").GetValue(config), "L3 + R3 held together this long switch turbo");
         Equal(200, configType.GetField("MouseTurboIntervalMs").GetValue(config), "L3/R3 turbo clicks 5 times a second");
         Equal(null, configType.GetField("ActionDecisionWindowMs"), "coupled action decision window removed");
@@ -153,7 +153,8 @@ static class Program {
         MethodInfo canConsumeClutch = RequiredMethod(mapper, "CanConsumeClutchToggle");
         Equal(true, canConsumeClutch.Invoke(null, new[] { Enum.Parse(clutchConsumerType, "ActionPosition") }), "all eight mapped action positions can consume a primed Home clutch");
         Equal(true, canConsumeClutch.Invoke(null, new[] { Enum.Parse(clutchConsumerType, "MouseButton") }), "L3/R3 mouse buttons can consume a primed Home clutch");
-        Equal(false, canConsumeClutch.Invoke(null, new[] { Enum.Parse(clutchConsumerType, "TouchpadClick") }), "touchpad Delete, Backspace, and Caps Lock cannot consume a primed Home clutch");
+        Equal(true, canConsumeClutch.Invoke(null, new[] { Enum.Parse(clutchConsumerType, "TouchpadDeleteOrBackspace") }), "touchpad Delete and Backspace can consume a primed Home clutch");
+        Equal(false, canConsumeClutch.Invoke(null, new[] { Enum.Parse(clutchConsumerType, "TouchpadCapsLock") }), "touchpad Caps Lock cannot consume a primed Home clutch");
 
         MethodInfo shouldDeactivateCapsFn = RequiredMethod(mapper, "ShouldDeactivateCapsFnAfterAction");
         Equal(true, shouldDeactivateCapsFn.Invoke(null, new object[] { true }), "a translated letter or F1-F12 action exits Caps/Fn mode");

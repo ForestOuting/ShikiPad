@@ -46,8 +46,7 @@ internal sealed class Config {
     public int TouchGestureDesktopRepeatIntervalMs = 550;
     public int TouchGestureSideConfirmedWidth = 550;
     public int R3FreezeMs = 60;
-    // Home: a press this long gives the lock and Caps/Fn together; a shorter
-    // press is the one-shot lock or Caps/Fn. With a Home state on, any press ends it.
+    // Long Home presses toggle retention of the latest non-Base layer.
     public int HomeLongPressMs = 250;
     // L3 and R3 held together this long switch L3/R3 turbo on or off.
     public int MouseTurboChordMs = 250;
